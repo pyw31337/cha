@@ -2,11 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { LANE_W, isVehicleKind, roadLift, roadOffset, roadYaw, sim, type ActorKind } from "@/game/sim";
-import { SPARK_PALETTE } from "@/game/theme3d";
+import { SPARK_PALETTE, paint, softGlowTexture } from "@/game/theme3d";
 import { vehicleById, useGarage } from "@/game/vehicles";
 import {
   BarrierModel,
-  BlobShadow,
   BoxModel,
   CoinModel,
   FuelModel,
@@ -14,8 +13,14 @@ import {
   OilModel,
   RingModel,
   StripeModel,
+  RampModel,
+  SportPickupModel,
+  SportTransformedModel,
+  TankModel,
+  TankPickupModel,
   TrafficVehicle,
 } from "@/game/models";
+import { Inkify } from "@/game/ink";
 import { World } from "@/game/world";
 
 /* ------------------------------------------------------------------ */
@@ -30,10 +35,22 @@ function PlayerCar() {
 
   const root = useRef<THREE.Group>(null);
   const body = useRef<THREE.Group>(null);
+  const carWrap = useRef<THREE.Group>(null);
+  const tankWrap = useRef<THREE.Group>(null);
+  const sportWrap = useRef<THREE.Group>(null);
+  const barrelRef = useRef<THREE.Group>(null);
+  const evo2 = useRef<THREE.Group>(null);
+  const evo4 = useRef<THREE.Group>(null);
   const shadow = useRef<THREE.Mesh>(null);
   const wheels = useRef<(THREE.Group | null)[]>([]);
   const spin = useRef(0);
   const flames = useRef<THREE.Group>(null);
+  const trails = useRef<THREE.Group>(null);
+  const aura = useRef<THREE.Mesh>(null);
+  const underglow = useRef<THREE.Mesh>(null);
+  const rim = useRef<THREE.PointLight>(null);
+  const muzzle = useRef<THREE.Sprite>(null);
+
   const flameMat = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
@@ -46,6 +63,58 @@ function PlayerCar() {
       }),
     [],
   );
+  const trailMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#ff5a1a",
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    [],
+  );
+  const auraMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#ffd23a",
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    [],
+  );
+  const underMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#39e6ff",
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    [],
+  );
+  const wingMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#39e6ff",
+        transparent: true,
+        opacity: 0.6,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    [],
+  );
+  const evoDark = useMemo(() => paint("#1c2028", { roughness: 0.35, metalness: 0.5 }), []);
+  const evoNeon = useMemo(() => new THREE.MeshBasicMaterial({ color: "#ff8a1a", toneMapped: false }), []);
   const slipMat = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
@@ -70,15 +139,47 @@ function PlayerCar() {
     const g = root.current;
     const b = body.current;
     if (!g || !b) return;
+    const t = performance.now() / 1000;
     const s = sim.distance;
     const cx = roadOffset(s);
     const cy = roadLift(s);
+
+    /* transformation states + end-of-effect blink warning */
+    const tankOn = sim.tank > 0;
+    const sportOn = sim.sport > 0 && !tankOn;
+    const tankBlink = tankOn && sim.tank <= 2;
+    const sportBlink = sportOn && sim.sport <= 1.4;
+    const flipA = Math.floor(t * 13) % 2 === 0;
+    const flipB = Math.floor(t * 16) % 2 === 0;
+    const showTank = tankOn && (!tankBlink || flipA);
+    const showSport = sportOn && (!sportBlink || flipB);
+    const showCar = !tankOn && !sportOn;
+    if (carWrap.current) carWrap.current.visible = showCar;
+    if (tankWrap.current) tankWrap.current.visible = showTank;
+    if (sportWrap.current) sportWrap.current.visible = showSport;
+
+    /* aerial stunt spin */
+    let rx = 0;
+    let ry = 0;
+    let rz = 0;
+    if (sim.stunt) {
+      const p = sim.stuntT;
+      const e = p * p * (3 - 2 * p);
+      if (sim.stunt === "barrel") rz = e * Math.PI * (sim.stuntDur > 1.02 ? 4 : 2);
+      else if (sim.stunt === "flat") ry = e * Math.PI * 2;
+      else if (sim.stunt === "backflip") rx = -e * Math.PI * 2;
+      else {
+        rz = e * Math.PI * 2;
+        rx = Math.sin(e * Math.PI) * 1.1;
+      }
+    }
+
     const wreckSpin = sim.wreck > 0 ? (1 - sim.wreck / 0.72) * Math.PI * 2 : 0;
     const hop = sim.wreck > 0 ? Math.sin(Math.min(1, 1 - sim.wreck / 0.72) * Math.PI) * 0.9 : 0;
     g.position.set(cx + sim.x, cy + sim.y + hop, 0);
-    g.rotation.set(0, roadYaw(s) + sim.steerYaw, sim.roll + wreckSpin * (sim.roll >= 0 ? 1 : -1));
+    g.rotation.set(rx, roadYaw(s) + sim.steerYaw + ry, sim.roll + rz + (sim.stunt ? 0 : wreckSpin * (sim.roll >= 0 ? 1 : -1)));
 
-    // squash & stretch
+    // squash & stretch (tank is heavier: smaller squash)
     const stretch = 1 + THREE.MathUtils.clamp(sim.vy * 0.012, -0.06, 0.09);
     const sy = Math.max(0.6, sim.squash * stretch);
     const sx = 1 / Math.sqrt(sy);
@@ -97,32 +198,108 @@ function PlayerCar() {
       m.rotation.set(-Math.PI / 2, 0, 0);
       const mat = m.material as THREE.MeshBasicMaterial;
       mat.opacity = THREE.MathUtils.clamp(0.72 - sim.y * 0.2, 0.18, 0.72);
-      const sc = THREE.MathUtils.clamp(1 - sim.y * 0.12, 0.6, 1);
+      const sc = THREE.MathUtils.clamp(1 - sim.y * 0.12, 0.6, 1) * (tankOn ? 1.35 : sportOn ? 1.05 : 1);
       m.scale.set(1.5 * sc, 2.7 * sc, 1);
     }
 
-    // turbo flames
+    const playing = sim.status === "play";
+    const lvl = sim.combo;
+
+    /* combo evolution visuals (GV80) */
+    const evo2On = showCar && playing && (lvl >= 2 || sim.fever);
+    if (evo2.current) evo2.current.visible = evo2On;
+    const evo4On = showCar && playing && (lvl >= 4 || sim.fever);
+    if (evo4.current) evo4.current.visible = evo4On;
+    if (evoNeon) evoNeon.color.set(sim.fever ? "#ff3b1a" : lvl >= 6 ? "#ffd23a" : "#ff8a1a");
+
+    // neon underglow (combo 4+)
+    const ug = underglow.current;
+    if (ug) {
+      ug.visible = evo4On;
+      if (evo4On) {
+        underMat.color.set(sim.fever ? "#ff3b1a" : lvl >= 6 ? "#ffd23a" : "#39e6ff");
+        underMat.opacity = 0.36 + Math.sin(t * 14) * 0.1 + (sim.fever ? 0.14 : 0);
+      }
+    }
+    if (wingMat) {
+      wingMat.color.set(sim.fever ? "#ff3b1a" : "#39e6ff");
+      wingMat.opacity = evo4On ? 0.55 + Math.sin(t * 18) * 0.15 : 0;
+    }
+
+    // turbo flames (both cars)
     const fl = flames.current;
     if (fl) {
-      const on = sim.status === "play" && (sim.boost > 0 || sim.rush > 0);
+      const on = playing && showCar && (sim.boost > 0 || sim.rush > 0 || lvl >= 2 || sim.fever);
       fl.visible = on;
       if (on) {
-        const t = performance.now() / 1000;
-        flameMat.opacity = 0.7 + Math.sin(t * 38) * 0.25;
-        const flick = 0.75 + Math.abs(Math.sin(t * 27)) * 0.55;
-        fl.scale.set(1, flick, 1);
+        flameMat.color.set(sim.fever ? "#ff3b1a" : lvl >= 6 ? "#ffd23a" : sim.combo >= 4 ? "#ff6a1a" : "#ff9a2a");
+        flameMat.opacity = (sim.boost > 0 || sim.rush > 0 ? 0.7 : 0.5) + Math.sin(t * 38) * 0.25;
+        const flick = (sim.boost > 0 || sim.rush > 0 ? 0.75 : 0.5) + Math.abs(Math.sin(t * 27)) * 0.55 + (lvl >= 4 ? 0.25 : 0);
+        fl.scale.set(1 + (lvl >= 4 ? 0.2 : 0), flick, 1);
       } else {
         flameMat.opacity = 0;
+      }
+    }
+
+    // dual roaring flame trails: combo 6+ / fever / boost / sport / stunt
+    const tr = trails.current;
+    if (tr) {
+      const on = playing && (sportOn || Boolean(sim.stunt) || (showCar && (lvl >= 6 || sim.fever || sim.boost > 0)));
+      tr.visible = on;
+      if (on) {
+        trailMat.color.set(
+          sim.stunt ? "#39e6ff" : sportOn ? "#10e3ff" : sim.fever ? "#ff2f1a" : lvl >= 6 ? "#ffb21a" : "#ff9a2a",
+        );
+        trailMat.opacity = (sportOn || sim.stunt ? 0.85 : sim.fever ? 0.85 : lvl >= 6 ? 0.8 : 0.7) + Math.sin(t * 31) * 0.15;
+        const len = 0.85 + Math.abs(Math.sin(t * 22)) * 0.5 + (sim.fever || sportOn ? 0.45 : 0) + (lvl >= 6 ? 0.2 : 0);
+        tr.scale.set(sportOn ? 1.15 : 1, 1, len);
+      } else {
+        trailMat.opacity = 0;
+      }
+    }
+
+    // golden aura ring (combo 6+ / fever)
+    const au = aura.current;
+    if (au) {
+      const aOn = showCar && playing && (lvl >= 6 || sim.fever);
+      au.visible = aOn;
+      if (aOn) {
+        auraMat.color.set(sim.fever ? "#ff3b1a" : "#ffd23a");
+        auraMat.opacity = Math.min(0.75, 0.32 + (sim.fever ? 0.25 : 0.12) + Math.sin(t * 17) * 0.08);
+        const sc = 1 + Math.sin(t * 12) * 0.05 + (sim.fever ? 0.14 : 0);
+        au.scale.set(sc, sc, sc);
+      }
+    }
+
+    // rim light attached to the car
+    if (rim.current) {
+      const hot = playing && (lvl >= 3 || sim.fever || sportOn || Boolean(sim.stunt));
+      rim.current.intensity = hot ? 6 + (sim.fever ? 8 : 0) + Math.sin(t * 20) * 2 : 0;
+      rim.current.color.set(
+        sim.stunt || sportOn ? "#39e6ff" : sim.fever ? "#ff4a1a" : lvl >= 6 ? "#ffd23a" : "#ffd24a",
+      );
+    }
+
+    // tank barrel recoil + muzzle flash
+    if (barrelRef.current) {
+      barrelRef.current.position.z = -0.7 + sim.tankRecoil * 0.55;
+    }
+    if (muzzle.current) {
+      const m = sim.cannonFlash;
+      muzzle.current.visible = m > 0.03 && tankOn;
+      if (m > 0.03) {
+        const sc = 1.6 + (1 - m) * 2.4;
+        muzzle.current.scale.set(sc, sc, 1);
+        (muzzle.current.material as THREE.SpriteMaterial).opacity = Math.min(1, m * 1.7);
       }
     }
 
     // slipstream ribbons
     const rb = ribbons.current;
     if (rb) {
-      const on = sim.status === "play" && sim.slip;
+      const on = playing && sim.slip && showCar;
       rb.visible = on;
       if (on) {
-        const t = performance.now() / 1000;
         slipMat.opacity = 0.34 + Math.sin(t * 14) * 0.14;
         rb.rotation.z = Math.sin(t * 9) * 0.05;
         rb.scale.z = 0.85 + Math.sin(t * 18) * 0.15;
@@ -139,23 +316,97 @@ function PlayerCar() {
         <meshBasicMaterial map={blobShadowTexture()} transparent opacity={0.72} depthWrite={false} toneMapped={false} />
       </mesh>
       <group ref={root}>
+        {/* neon underglow (combo 4+) */}
+        <mesh ref={underglow} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.055, 0.15]} material={underMat} visible={false} renderOrder={2}>
+          <planeGeometry args={[3.0, 5.8]} />
+        </mesh>
+        {/* golden aura ring (combo 6+ / fever) */}
+        <mesh ref={aura} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.065, 0.2]} material={auraMat} visible={false} renderOrder={2}>
+          <ringGeometry args={[1.25, 2.35, 32]} />
+        </mesh>
+        <pointLight ref={rim} position={[0, 1.4, 2.2]} distance={9} decay={2} intensity={0} color="#ffb21a" />
         <group ref={body}>
-          <HeroVehicle
-            vehicleId={vehicleId}
-            body={color.body}
-            accent={color.accent}
-            onWheel={(w, i) => {
-              wheels.current[i] = w;
-            }}
-          />
-          {/* exhaust flames */}
-          <group ref={flames} visible={false}>
-            <mesh position={[0.46, 0.44, 3.5]} rotation={[-Math.PI / 2, 0, 0]} material={flameMat}>
-              <coneGeometry args={[0.3, 2.0, 8]} />
-            </mesh>
-            <mesh position={[-0.46, 0.44, 3.5]} rotation={[-Math.PI / 2, 0, 0]} material={flameMat}>
-              <coneGeometry args={[0.3, 2.0, 8]} />
-            </mesh>
+          <group ref={carWrap}>
+            <HeroVehicle
+              vehicleId={vehicleId}
+              body={color.body}
+              accent={color.accent}
+              onWheel={(w, i) => {
+                wheels.current[i] = w;
+              }}
+            />
+            {/* combo 2-3: rear wing spoiler */}
+            <group ref={evo2} visible={false}>
+              <mesh position={[0, 1.97, 2.28]} material={evoDark} castShadow>
+                <boxGeometry args={[1.6, 0.06, 0.32]} />
+              </mesh>
+              <mesh position={[0.58, 1.86, 2.24]} material={evoDark}>
+                <boxGeometry args={[0.07, 0.22, 0.1]} />
+              </mesh>
+              <mesh position={[-0.58, 1.86, 2.24]} material={evoDark}>
+                <boxGeometry args={[0.07, 0.22, 0.1]} />
+              </mesh>
+              <mesh position={[0.84, 1.99, 2.28]} material={evoNeon}>
+                <boxGeometry args={[0.05, 0.15, 0.34]} />
+              </mesh>
+              <mesh position={[-0.84, 1.99, 2.28]} material={evoNeon}>
+                <boxGeometry args={[0.05, 0.15, 0.34]} />
+              </mesh>
+            </group>
+            {/* combo 4-5: side energy fins */}
+            <group ref={evo4} visible={false}>
+              <mesh position={[1.08, 0.9, 1.45]} rotation={[0, 0, -0.5]} material={wingMat}>
+                <boxGeometry args={[0.6, 0.05, 0.95]} />
+              </mesh>
+              <mesh position={[-1.08, 0.9, 1.45]} rotation={[0, 0, 0.5]} material={wingMat}>
+                <boxGeometry args={[0.6, 0.05, 0.95]} />
+              </mesh>
+              <mesh position={[1.02, 0.82, -1.35]} rotation={[0, 0, -0.45]} material={wingMat}>
+                <boxGeometry args={[0.48, 0.04, 0.72]} />
+              </mesh>
+              <mesh position={[-1.02, 0.82, -1.35]} rotation={[0, 0, 0.45]} material={wingMat}>
+                <boxGeometry args={[0.48, 0.04, 0.72]} />
+              </mesh>
+            </group>
+            {/* exhaust flames */}
+            <group ref={flames} visible={false}>
+              <mesh position={[0.46, 0.44, 3.5]} rotation={[-Math.PI / 2, 0, 0]} material={flameMat}>
+                <coneGeometry args={[0.3, 2.0, 8]} />
+              </mesh>
+              <mesh position={[-0.46, 0.44, 3.5]} rotation={[-Math.PI / 2, 0, 0]} material={flameMat}>
+                <coneGeometry args={[0.3, 2.0, 8]} />
+              </mesh>
+            </group>
+            {/* dual roaring flame trails */}
+            <group ref={trails} visible={false}>
+              <mesh position={[0.46, 0.5, 4.4]} rotation={[Math.PI / 2, 0, 0]} material={trailMat}>
+                <coneGeometry args={[0.44, 5.0, 10]} />
+              </mesh>
+              <mesh position={[-0.46, 0.5, 4.4]} rotation={[Math.PI / 2, 0, 0]} material={trailMat}>
+                <coneGeometry args={[0.44, 5.0, 10]} />
+              </mesh>
+            </group>
+          </group>
+          {/* sports-car event transformation */}
+          <group ref={sportWrap} visible={false}>
+            <SportTransformedModel />
+          </group>
+          {/* transformed ink-cartoon tank */}
+          <group ref={tankWrap} visible={false}>
+            <Inkify weight={1.15}>
+              <TankModel barrelRef={barrelRef} />
+            </Inkify>
+            <sprite ref={muzzle} position={[0, 1.86, -3.6]} visible={false}>
+              <spriteMaterial
+                map={softGlowTexture()}
+                color="#fff2a8"
+                transparent
+                opacity={0}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                toneMapped={false}
+              />
+            </sprite>
           </group>
         </group>
         {/* blue wind ribbons beside the car */}
@@ -229,7 +480,7 @@ function ActorItem({ index }: { index: number }) {
 
     const dt = Math.min(delta, 0.05);
     const s = sim.distance - a.z;
-    const cx = roadOffset(s) + a.lane * LANE_W;
+    const cx = roadOffset(s) + a.lane * LANE_W + a.mag;
     const cy = roadLift(s);
     const lift = a.kind === "coin" && a.y === 0 ? 0.74 : 0;
     g.position.set(cx, cy + a.y + lift, a.z);
@@ -248,9 +499,9 @@ function ActorItem({ index }: { index: number }) {
       if (a.kind === "coin") {
         m.rotation.y = t * 3.2 + a.seed;
         m.position.y = Math.sin(t * 3 + a.seed) * 0.12;
-      } else if (a.kind === "fuel" || a.kind === "box") {
-        m.rotation.y = t * 1.9 + a.seed;
-        m.position.y = Math.sin(t * 2.6 + a.seed) * 0.14;
+      } else if (a.kind === "fuel" || a.kind === "box" || a.kind === "tank" || a.kind === "sportItem") {
+        m.rotation.y = a.kind === "tank" ? t * 1.5 + a.seed : t * 1.9 + a.seed;
+        m.position.y = (a.kind === "tank" ? 0.42 : a.kind === "sportItem" ? 0.34 : 0) + Math.sin(t * 2.6 + a.seed) * 0.14;
       } else {
         m.rotation.y = 0;
         m.position.y = 0;
@@ -266,12 +517,12 @@ function ActorItem({ index }: { index: number }) {
 
     if (shadow.current) {
       const sh = shadow.current;
-      const ground = a.y < 0.25 && a.fly <= 0 && a.kind !== "ring";
+      const ground = a.y < 0.25 && a.fly <= 0 && a.kind !== "ring" && a.kind !== "ramp" && a.kind !== "rampRoll";
       sh.visible = ground;
       if (ground) {
         sh.position.set(cx, cy + 0.045, a.z + 0.1);
         sh.rotation.set(-Math.PI / 2, 0, 0);
-        const scale = a.kind === "truck" ? 2.0 : a.kind === "coin" || a.kind === "barrier" ? 0.7 : 1.15;
+        const scale = a.kind === "truck" ? 2.0 : a.kind === "coin" || a.kind === "barrier" || a.kind === "tank" || a.kind === "sportItem" ? 0.7 : 1.15;
         sh.scale.set(scale * 1.3, scale * (a.kind === "truck" ? 3.6 : 1.9), 1);
       }
     }
@@ -289,6 +540,10 @@ function ActorItem({ index }: { index: number }) {
     } else if (k === "coin") content = <CoinModel />;
     else if (k === "fuel") content = <FuelModel />;
     else if (k === "box") content = <BoxModel />;
+    else if (k === "tank") content = <TankPickupModel />;
+    else if (k === "sportItem") content = <SportPickupModel />;
+    else if (k === "ramp") content = <RampModel />;
+    else if (k === "rampRoll") content = <RampModel roll />;
     else if (k === "barrier") content = <BarrierModel />;
     else if (k === "stripe") content = <StripeModel />;
     else if (k === "oil") content = <OilModel />;
@@ -303,6 +558,61 @@ function ActorItem({ index }: { index: number }) {
       </mesh>
       <group ref={model}>{content}</group>
     </group>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Tank shells                                                         */
+/* ------------------------------------------------------------------ */
+
+function ShellProjectiles() {
+  const refs = useRef<(THREE.Group | null)[]>([]);
+  useFrame(() => {
+    for (let i = 0; i < 5; i++) {
+      const g = refs.current[i];
+      if (!g) continue;
+      const sh = sim.shells[i];
+      if (!sh) {
+        g.visible = false;
+        continue;
+      }
+      g.visible = true;
+      const s = sim.distance - sh.z;
+      g.position.set(roadOffset(s) + sh.x, roadLift(s) + sh.y, sh.z);
+    }
+  });
+  return (
+    <>
+      {Array.from({ length: 5 }, (_, i) => (
+        <group
+          key={i}
+          visible={false}
+          ref={(g) => {
+            refs.current[i] = g;
+          }}
+        >
+          <mesh>
+            <sphereGeometry args={[0.24, 10, 8]} />
+            <meshBasicMaterial color="#fff0a0" toneMapped={false} />
+          </mesh>
+          <sprite scale={[2.6, 2.6, 1]}>
+            <spriteMaterial
+              map={softGlowTexture()}
+              color="#ffb23a"
+              transparent
+              opacity={0.85}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </sprite>
+          <mesh position={[0, 0, 1.4]} rotation={[Math.PI / 2, 0, 0]}>
+            <coneGeometry args={[0.3, 2.8, 8]} />
+            <meshBasicMaterial color="#ff7a1a" transparent opacity={0.6} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+          </mesh>
+        </group>
+      ))}
+    </>
   );
 }
 
@@ -341,7 +651,8 @@ function SparkParticles() {
             vColor = aColor;
             vAlpha = aAlpha;
             vec4 mv = modelViewMatrix * vec4(position, 1.0);
-            gl_PointSize = clamp(aSize * (340.0 / max(1.0, -mv.z)), 1.0, 90.0);
+            gl_PointSize = clamp(aSize * (340.0 / max(1.0, -mv.z)), 1.0, 48.0);
+            vAlpha = aAlpha * smoothstep(1.2, 6.0, -mv.z);
             gl_Position = projectionMatrix * mv;
           }
         `,
@@ -408,17 +719,20 @@ function SparkParticles() {
 function SpeedStreaks() {
   const ref = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
-  const count = 28;
+  const count = 32;
   useFrame(() => {
     const mesh = ref.current;
     if (!mesh) return;
-    const on = sim.status === "play" && sim.boost > 0;
+    const on = sim.status === "play" && (sim.boost > 0 || sim.fever || sim.tank > 0 || sim.sport > 0 || Boolean(sim.stunt));
     mesh.visible = on;
     if (!on) return;
     const t = performance.now() / 1000;
     const cx = roadOffset(sim.distance);
     const cy = roadLift(sim.distance);
-    const boost = 1;
+    const boost = sim.fever || sim.tank > 0 ? 1.4 : sim.sport > 0 || sim.stunt ? 1.5 : 1;
+    const mat = mesh.material as THREE.MeshBasicMaterial;
+    mat.color.set(sim.stunt || sim.sport > 0 ? "#39e6ff" : sim.fever ? "#ff7a2a" : sim.tank > 0 ? "#ffd24a" : "#cfefff");
+    mat.opacity = sim.fever || sim.sport > 0 || sim.stunt ? 0.5 : 0.38;
     for (let i = 0; i < count; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const k = Math.floor(i / 2);
@@ -441,7 +755,7 @@ function SpeedStreaks() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Camera rig                                                          */
+/* Camera rig — dynamic speed camera                                   */
 /* ------------------------------------------------------------------ */
 
 function Rig() {
@@ -449,6 +763,9 @@ function Rig() {
   const desired = useMemo(() => new THREE.Vector3(), []);
   const look = useMemo(() => new THREE.Vector3(), []);
   const zoom = useRef(0);
+  const punch = useRef(0);
+  const feverS = useRef(0);
+  const smoothSpeed = useRef(24);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -460,15 +777,15 @@ function Rig() {
     if (sim.status === "menu") {
       const orbit = t * 0.24;
       desired.set(
-        roadX + sim.x * 0.4 + Math.sin(orbit) * 4.2,
-        roadY + 3.6 + Math.sin(t * 0.31) * 0.45,
-        11.6 + Math.cos(orbit) * 1.6,
+        roadX + sim.x * 0.4 + Math.sin(orbit) * 3.6,
+        roadY + 3.1 + Math.sin(t * 0.31) * 0.4,
+        10.4 + Math.cos(orbit) * 1.4,
       );
       camera.position.lerp(desired, 1 - Math.exp(-2.6 * dt));
-      look.set(roadX + sim.x * 0.7, roadY - 1.15, -14);
+      look.set(roadX + sim.x * 0.7, roadY - 0.9, -14);
       camera.lookAt(look);
       if (camera instanceof THREE.PerspectiveCamera) {
-        const target = 54;
+        const target = 50;
         if (Math.abs(target - camera.fov) > 0.2) {
           camera.fov += (target - camera.fov) * (1 - Math.exp(-3 * dt));
           camera.updateProjectionMatrix();
@@ -477,29 +794,84 @@ function Rig() {
       return;
     }
 
-    const pace = THREE.MathUtils.smoothstep(sim.speed, 24, 62);
-    const boosting = sim.boost > 0 ? 1 : 0;
-    zoom.current += (boosting - zoom.current) * (1 - Math.exp(-4 * dt));
-
-    const height = THREE.MathUtils.lerp(7.7, 9.2, pace) - zoom.current * 0.8;
-    const back = THREE.MathUtils.lerp(13.6, 15.6, pace) + zoom.current * 2.8;
-    desired.set(roadX + sim.x * 0.74, roadY + height + sim.y * 0.28, back);
-    if (sim.shake > 0) {
-      desired.x += (Math.random() - 0.5) * sim.shake * 0.5;
-      desired.y += (Math.random() - 0.5) * sim.shake * 0.28;
+    /* debug showcase camera (near orbit around the player car) */
+    if (sim.showcaseAz !== null) {
+      const az = sim.showcaseAz;
+      const px = roadX + sim.x;
+      desired.set(px + Math.sin(az) * 5.6, roadY + 1.9 + sim.y, Math.cos(az) * 5.6);
+      camera.position.lerp(desired, 1 - Math.exp(-8 * dt));
+      look.set(px, roadY + 0.92 + sim.y, 0);
+      camera.lookAt(look);
+      if (camera instanceof THREE.PerspectiveCamera) {
+        const target = 42;
+        if (Math.abs(target - camera.fov) > 0.2) {
+          camera.fov += (target - camera.fov) * (1 - Math.exp(-6 * dt));
+          camera.updateProjectionMatrix();
+        }
+      }
+      return;
     }
-    const camK = sim.status === "over" ? 1.6 : 6.5;
+
+    /* speed-responsive framing: slow = close/low/big car, fast = far/high/wide */
+    smoothSpeed.current += (sim.speed - smoothSpeed.current) * (1 - Math.exp(-5 * dt));
+    const kmh = smoothSpeed.current * 3.6;
+    const pace = THREE.MathUtils.smoothstep(kmh, 70, 230);
+    const boosting = sim.boost > 0 || sim.tank > 0 || sim.sport > 0 ? 1 : 0;
+    zoom.current += (boosting - zoom.current) * (1 - Math.exp(-4 * dt));
+    feverS.current += ((sim.fever ? 1 : 0) - feverS.current) * (1 - Math.exp(-4 * dt));
+    punch.current += (sim.camPunch - punch.current) * (1 - Math.exp(-10 * dt));
+
+    const crash = sim.wreck > 0 ? sim.wreck / 0.72 : 0;
+
+    let height = THREE.MathUtils.lerp(4.75, 9.8, pace);
+    let back = THREE.MathUtils.lerp(8.7, 17.4, pace);
+    back += zoom.current * 2.4 + feverS.current * 0.9;
+    height += zoom.current * 0.6 + feverS.current * 0.3;
+    height += sim.y * 0.6; // jump: rise to see the landing
+    back -= crash * 2.6; // crash: push in for the impact
+    height -= crash * 0.8;
+    back -= punch.current * 0.65; // combo zoom punch
+    if (sim.tank > 0) {
+      height += 0.95;
+      back += 0.9;
+    }
+
+    desired.set(roadX + sim.x * 0.78, roadY + height + sim.y * 0.1, back);
+    const shakeAmp = sim.shake;
+    if (shakeAmp > 0) {
+      desired.x += (Math.random() - 0.5) * shakeAmp * 0.95;
+      desired.y += (Math.random() - 0.5) * shakeAmp * 0.6;
+    }
+    const camK = sim.status === "over" ? 1.8 : 7.4;
     camera.position.lerp(desired, 1 - Math.exp(-camK * dt));
 
-    const ahead = THREE.MathUtils.lerp(23, 35, pace);
+    const ahead = THREE.MathUtils.lerp(12, 34, pace);
     const sAhead = s + ahead;
-    look.set(roadOffset(sAhead) + sim.x * 0.5, roadLift(sAhead) + 1.5 + sim.y * 0.3, -ahead);
+    look.set(
+      roadOffset(sAhead) + sim.x * 0.55,
+      roadLift(sAhead) + THREE.MathUtils.lerp(0.82, 1.65, pace) + sim.y * 0.22,
+      -ahead,
+    );
     camera.lookAt(look);
 
+    /* aerial stunt camera: roll tilt + fov surge */
+    if (sim.stunt) {
+      const swell = Math.sin(Math.min(1, sim.stuntT) * Math.PI);
+      const tilt = swell * (sim.stunt === "barrel" ? 0.3 : sim.stunt === "cork" ? 0.22 : sim.stunt === "flat" ? 0.1 : 0.13);
+      camera.rotateZ(tilt);
+    }
+
     if (camera instanceof THREE.PerspectiveCamera) {
-      const target = THREE.MathUtils.lerp(50, 57, pace) + zoom.current * 10 + (sim.slip ? 2 : 0);
-      if (Math.abs(target - camera.fov) > 0.15) {
-        camera.fov += (target - camera.fov) * (1 - Math.exp(-4.5 * dt));
+      const target =
+        THREE.MathUtils.lerp(52, 78, pace) +
+        zoom.current * 5 +
+        feverS.current * 2.5 -
+        crash * 5.5 +
+        (sim.slip ? 1.5 : 0) -
+        punch.current * 1.5 +
+        (sim.stunt ? Math.sin(Math.min(1, sim.stuntT) * Math.PI) * 8 : 0);
+      if (Math.abs(target - camera.fov) > 0.1) {
+        camera.fov += (target - camera.fov) * (1 - Math.exp(-5 * dt));
         camera.updateProjectionMatrix();
       }
     }
@@ -520,6 +892,7 @@ function Scene() {
       {sim.actors.map((_, i) => (
         <ActorItem key={i} index={i} />
       ))}
+      <ShellProjectiles />
       <SparkParticles />
       <SpeedStreaks />
       <Rig />

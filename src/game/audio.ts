@@ -206,6 +206,8 @@ let nextAt = 0;
 let drive = 0;
 let hot = false;
 let musicTheme = 0;
+let bgmDuck: GainNode | null = null;
+let feverMode = false;
 
 let bodyOsc: OscillatorNode | null = null;
 let edgeOsc: OscillatorNode | null = null;
@@ -218,10 +220,19 @@ let bodyFilter: BiquadFilterNode | null = null;
 let lastSpeed = 0;
 let lastPop = 0;
 
-const BASS = [55, 55, 0, 82.4, 55, 0, 73.4, 55, 49, 49, 0, 73.4, 41.2, 0, 49, 55];
-const LEAD = [659, 0, 784, 880, 0, 1046, 880, 784, 659, 0, 587, 659, 784, 0, 880, 659];
-const KICK = [1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0];
-const SNARE = [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0];
+/* Eurobeat / synth-rock 32-step arrangement (A minor progression: Am - F - C - G). */
+const PROG = [
+  { root: 55.0, chord: [0, 3, 7, 12] },
+  { root: 43.65, chord: [0, 4, 7, 12] },
+  { root: 65.41, chord: [0, 4, 7, 12] },
+  { root: 49.0, chord: [0, 4, 7, 12] },
+];
+const LEAD_SEQ = [
+  2, -1, 3, 2, 1, -1, 2, 3, 2, -1, 3, 2, 1, -1, 0, 1, 2, 3, 3, -1, 2, 1, -1, 2, 3, -1, 2, 1, 0, 1, 2, -1,
+];
+const KICK_PATTERN = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0];
+const SNARE_PATTERN = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+const BASS_PATTERN = [1, 0, 1, 1, 0, 1, 1, 1];
 const THEME_PITCH = [1, 0.944, 1.122];
 
 function ensure(): Promise<void> {
@@ -242,9 +253,11 @@ function ensure(): Promise<void> {
     comp.connect(ctx.destination);
     sfxBus = ctx.createGain();
     bgmBus = ctx.createGain();
+    bgmDuck = ctx.createGain();
     voiceBus = ctx.createGain();
     sfxBus.connect(masterBus);
-    bgmBus.connect(masterBus);
+    bgmBus.connect(bgmDuck);
+    bgmDuck.connect(masterBus);
     voiceBus.connect(masterBus);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const data = noiseBuf.getChannelData(0);
@@ -322,21 +335,54 @@ function noise(
   src.stop(when + dur);
 }
 
-function kick(when: number) {
+function kick(when: number, weight = 1) {
   if (!ctx || !bgmBus) return;
-  tone(bgmBus, 150, 0.12, "sine", 0.22, when, -105);
-  noise(bgmBus, 0.04, 0.05, when, 180, "lowpass", 1);
+  tone(bgmBus, 165, 0.13, "sine", 0.24 * weight, when, -118);
+  noise(bgmBus, 0.04, 0.055 * weight, when, 180, "lowpass", 1);
 }
 
 function snare(when: number) {
   if (!bgmBus) return;
-  noise(bgmBus, 0.12, 0.07, when, 1800, "highpass", 0.7);
-  tone(bgmBus, 196, 0.08, "triangle", 0.04, when, -40);
+  noise(bgmBus, 0.13, 0.075, when, 1900, "highpass", 0.7);
+  tone(bgmBus, 196, 0.08, "triangle", 0.045, when, -40);
+}
+
+function clap(when: number) {
+  if (!bgmBus) return;
+  noise(bgmBus, 0.05, 0.04, when, 1400, "bandpass", 1.1);
+  noise(bgmBus, 0.05, 0.035, when + 0.012, 1600, "bandpass", 1.1);
 }
 
 function hat(when: number, open: boolean) {
   if (!bgmBus) return;
-  noise(bgmBus, open ? 0.09 : 0.035, open ? 0.035 : 0.02, when, 8000, "highpass", 0.6);
+  noise(bgmBus, open ? 0.09 : 0.035, open ? 0.04 : 0.024, when, 8200, "highpass", 0.6);
+}
+
+function crash(when: number) {
+  if (!bgmBus) return;
+  noise(bgmBus, 0.6, 0.06, when, 5200, "highpass", 0.5);
+  noise(bgmBus, 0.24, 0.04, when, 3200, "bandpass", 0.9);
+}
+
+function noiseSweep(bus: GainNode, when: number, dur: number, f0: number, f1: number, gain: number, q = 1.2) {
+  if (!ctx || !noiseBuf) return;
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.loop = true;
+  const filter = ctx.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.Q.value = q;
+  filter.frequency.setValueAtTime(Math.max(40, f0), when);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(40, f1), when + dur);
+  const amp = ctx.createGain();
+  amp.gain.setValueAtTime(0.0001, when);
+  amp.gain.exponentialRampToValueAtTime(gain, when + dur * 0.35);
+  amp.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+  src.connect(filter);
+  filter.connect(amp);
+  amp.connect(bus);
+  src.start(when);
+  src.stop(when + dur + 0.03);
 }
 
 export function unlockAudio() {
@@ -480,6 +526,7 @@ export function setMusicTheme(theme: number) {
 
 export function playCombo(level: number) {
   if (!sfxOn() || !ctx || !sfxBus) return;
+  const lv = Math.min(7, Math.max(1, level));
   const now = ctx.currentTime;
   const scales: Record<number, number[]> = {
     1: [659, 880],
@@ -490,35 +537,223 @@ export function playCombo(level: number) {
     6: [659, 784, 988, 1318, 1568, 1976],
     7: [659, 831, 988, 1318, 1661, 1976, 2637],
   };
-  const notes = scales[Math.min(7, Math.max(1, level))] ?? scales[1];
-  notes.forEach((freq, i) => tone(sfxBus!, freq, 0.12, "triangle", 0.055, now + i * 0.055));
-  notes.forEach((freq, i) => tone(sfxBus!, freq * 2, 0.08, "square", 0.018, now + i * 0.055));
-  if (level >= 4) {
-    noise(sfxBus, 0.28, 0.05, now, 2200, "highpass", 0.5);
-    tone(sfxBus, 110, 0.28, "sawtooth", 0.045, now, 80);
+  const notes = scales[lv] ?? scales[1]!;
+  const lift = 1 + (lv - 1) * 0.03;
+  notes.forEach((freq, i) => tone(sfxBus!, freq * lift, 0.13, "triangle", 0.058, now + i * 0.05));
+  notes.forEach((freq, i) => tone(sfxBus!, freq * 2 * lift, 0.085, "square", 0.02, now + i * 0.05));
+  // harmony layer from combo 3
+  if (lv >= 3) {
+    notes.forEach((freq, i) => tone(sfxBus!, freq * 0.75 * lift, 0.12, "sawtooth", 0.016, now + i * 0.05 + 0.012));
+    // percussion impact: "팡!"
+    noise(sfxBus, 0.3, 0.06 + lv * 0.008, now, 2400, "highpass", 0.5);
+    tone(sfxBus, 110, 0.3, "sawtooth", 0.05, now, 90);
+  }
+  if (lv >= 4) {
+    noise(sfxBus, 0.22, 0.05, now + 0.04, 900, "bandpass", 0.7);
+    tone(sfxBus, 196, 0.16, "triangle", 0.04, now, 60);
+  }
+  if (lv >= 5) {
+    // sub boom + sparkling high arpeggio -> "두둥! 치잉!"
+    tone(sfxBus, 98, 0.42, "sine", 0.11, now, -58);
+    noise(sfxBus, 0.4, 0.07, now + 0.02, 3200, "highpass", 0.6);
+    for (let i = 0; i < 5; i++) tone(sfxBus!, 1568 + i * 220, 0.09, "square", 0.022, now + 0.18 + i * 0.045);
+  }
+  if (lv >= 7) {
+    noise(sfxBus, 0.55, 0.075, now + 0.1, 5600, "highpass", 0.5);
+    tone(sfxBus, 1308, 0.5, "triangle", 0.04, now + 0.3);
+    tone(sfxBus, 1962, 0.5, "triangle", 0.035, now + 0.34);
   }
 }
 
+/* New combo / fever / tank / impact SFX */
+
+export function playNearMiss(level: number) {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const lv = Math.max(1, Math.min(7, level));
+  const now = ctx.currentTime;
+  // whoosh
+  noiseSweep(sfxBus, now, 0.26, 320 + lv * 70, 3400 + lv * 320, 0.09, 1.5);
+  // spark crackle
+  for (let i = 0; i < 4 + Math.min(4, lv); i++) {
+    noise(sfxBus, 0.03, 0.05, now + 0.02 + Math.random() * 0.16, 3200 + Math.random() * 3200, "highpass", 0.8);
+  }
+}
+
+export function playFeverStart() {
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  // BGM riser + crash + chord stab (only when music is audible)
+  if (bgmBus && getSettings().bgm) {
+    noiseSweep(bgmBus, now, 0.48, 380, 5600, 0.09, 1.2);
+    tone(bgmBus, 170, 0.45, "sawtooth", 0.075, now, 900);
+    crash(now + 0.46);
+    [523, 659, 784, 1046].forEach((f) => tone(bgmBus!, f, 0.5, "square", 0.032, now + 0.46));
+    tone(bgmBus, 55, 0.75, "sawtooth", 0.12, now + 0.46, -28);
+  }
+  if (!sfxOn() || !sfxBus) return;
+  noiseSweep(sfxBus, now, 0.46, 300, 5200, 0.1, 1.3);
+  tone(sfxBus, 180, 0.42, "sawtooth", 0.07, now, 900);
+  tone(sfxBus, 360, 0.42, "square", 0.04, now, 1800);
+  const notes = [523, 659, 784, 1046, 1318];
+  notes.forEach((f, i) => tone(sfxBus!, f, 0.3, "square", 0.05, now + 0.42 + i * 0.04));
+  noise(sfxBus, 0.45, 0.1, now + 0.42, 4800, "highpass", 0.6);
+  tone(sfxBus, 70, 0.55, "sawtooth", 0.12, now + 0.42, -20);
+}
+
+export function playFeverEnd() {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  [1046, 880, 740, 587].forEach((f, i) => tone(sfxBus!, f, 0.16, "triangle", 0.05, now + i * 0.07));
+  noise(sfxBus, 0.25, 0.04, now, 1800, "bandpass", 0.8);
+}
+
+export function playThud() {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  tone(sfxBus, 130, 0.32, "sine", 0.22, now, -85);
+  tone(sfxBus, 62, 0.46, "square", 0.12, now, -18);
+  noise(sfxBus, 0.4, 0.18, now, 180, "lowpass", 0.7);
+  noise(sfxBus, 0.2, 0.08, now, 1200, "bandpass", 1);
+}
+
+export function playCannon() {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  tone(sfxBus, 160, 0.28, "sawtooth", 0.16, now, -120);
+  tone(sfxBus, 55, 0.5, "sine", 0.22, now, -25);
+  noise(sfxBus, 0.35, 0.2, now, 900, "bandpass", 0.6);
+  noise(sfxBus, 0.25, 0.12, now, 240, "lowpass", 0.8);
+  tone(sfxBus, 1200, 0.06, "square", 0.04, now, 800);
+}
+
+export function playExplosion() {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  tone(sfxBus, 70, 0.6, "sawtooth", 0.16, now, -30);
+  noise(sfxBus, 0.7, 0.22, now, 420, "lowpass", 0.6);
+  noise(sfxBus, 0.4, 0.12, now + 0.03, 2200, "bandpass", 0.8);
+  noise(sfxBus, 0.3, 0.08, now + 0.08, 5200, "highpass", 0.5);
+  tone(sfxBus, 220, 0.2, "square", 0.06, now + 0.02, -160);
+}
+
+export function playTankTransform() {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  [220, 330, 440, 660, 880].forEach((f, i) => tone(sfxBus!, f, 0.14, "sawtooth", 0.05, now + i * 0.06));
+  noise(sfxBus, 0.5, 0.08, now, 2600, "bandpass", 0.9);
+  tone(sfxBus, 80, 0.5, "sine", 0.14, now, 40);
+}
+
+export function playSportTransform() {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  // engine rev-up + neon shimmer
+  tone(sfxBus, 120, 0.45, "sawtooth", 0.09, now, 780);
+  tone(sfxBus, 240, 0.45, "square", 0.04, now + 0.03, 1500);
+  noiseSweep(sfxBus, now, 0.5, 400, 6200, 0.08, 1.4);
+  [880, 1108, 1318, 1760].forEach((f, i) => tone(sfxBus!, f, 0.16, "triangle", 0.05, now + 0.26 + i * 0.05));
+  tone(sfxBus, 65, 0.5, "sine", 0.14, now, -20);
+}
+
+export function playRamp() {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  // spring launch whoosh
+  noiseSweep(sfxBus, now, 0.32, 400, 3600, 0.09, 1.3);
+  tone(sfxBus, 240, 0.28, "triangle", 0.07, now, 720);
+  tone(sfxBus, 480, 0.22, "square", 0.03, now + 0.05, 900);
+}
+
+export function playStunt() {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  // landing shockwave + victory chime
+  tone(sfxBus, 90, 0.4, "sine", 0.16, now, -60);
+  noise(sfxBus, 0.5, 0.12, now, 380, "lowpass", 0.7);
+  noise(sfxBus, 0.35, 0.07, now + 0.02, 3600, "highpass", 0.5);
+  [784, 988, 1175, 1568, 1976].forEach((f, i) => tone(sfxBus!, f, 0.16, "square", 0.045, now + 0.06 + i * 0.05));
+  tone(sfxBus, 1568, 0.4, "triangle", 0.04, now + 0.34);
+}
+
+export function setFever(on: boolean) {
+  feverMode = on;
+}
+
 function stepDur() {
-  return 0.168 - drive * 0.038 - musicHeat * 0.01 - (musicTheme === 2 ? 0.006 : 0);
+  return (
+    0.135 -
+    drive * 0.022 -
+    musicHeat * 0.006 -
+    (musicTheme === 2 ? 0.004 : 0) -
+    (feverMode ? 0.022 : 0)
+  );
 }
 
 function scheduleStep(when: number, index: number) {
   if (!ctx || !bgmBus || !getSettings().bgm) return;
-  const i = index % 16;
-  if (KICK[i]) kick(when);
-  if (SNARE[i]) snare(when);
-  hat(when, i % 4 === 2 || musicHeat > 0 || musicTheme === 2);
+  const i = index % 32;
+  const beat = i % 16;
+  const chord = PROG[Math.floor(i / 8) % PROG.length]!;
   const pitch = THEME_PITCH[musicTheme] ?? 1;
-  const bass = BASS[i];
-  if (bass) tone(bgmBus, bass * pitch, 0.12, "square", 0.07 + musicHeat * 0.012, when);
-  if (musicHeat >= 2 && bass && i % 2 === 0) tone(bgmBus, bass * 2 * pitch, 0.08, "sawtooth", 0.03, when);
-  const lead = LEAD[i];
-  if (lead) tone(bgmBus, lead * pitch, 0.1, "square", 0.02 + drive * 0.012 + musicHeat * 0.008, when);
-  if ((drive > 0.45 || musicHeat >= 1) && lead) {
-    tone(bgmBus, lead * pitch * (musicHeat >= 3 ? 2 : 0.5), 0.1, "square", 0.014, when);
+  const root = chord.root * pitch;
+  const fever = feverMode;
+
+  /* drums */
+  if (KICK_PATTERN[beat]) kick(when, fever ? 1.1 : 1);
+  if (fever && beat % 4 === 2) kick(when, 0.55);
+  if (SNARE_PATTERN[beat]) {
+    snare(when);
+    if (musicHeat >= 2 || fever) clap(when);
   }
-  if (musicHeat >= 3 && i % 4 === 0) tone(bgmBus, 1174, 0.08, "square", 0.02, when);
+  if (fever) {
+    hat(when, beat % 4 === 2);
+    if (beat % 2 === 1) hat(when, false);
+  } else if (musicHeat >= 1) {
+    if (beat % 2 === 0) hat(when, beat % 4 === 2);
+    if (musicHeat >= 2 && beat % 2 === 1) hat(when, false);
+  } else if (beat % 2 === 0) {
+    hat(when, beat === 6 || beat === 14 || musicTheme === 2);
+  }
+
+  /* punchy bass (8th notes with octave pops) */
+  if (BASS_PATTERN[i % 8]) {
+    const oct = i % 8 === 3 || i % 8 === 6 ? 2 : 1;
+    tone(bgmBus, root * oct, 0.11, "sawtooth", 0.075 + musicHeat * 0.01 + (fever ? 0.015 : 0), when);
+    tone(bgmBus, root * oct * 0.5, 0.13, "square", 0.036, when);
+    if (musicHeat >= 2 || fever) tone(bgmBus, root * oct * 2, 0.075, "square", 0.022, when);
+  }
+
+  /* melody lead */
+  const seq = LEAD_SEQ[i];
+  if (seq !== undefined && seq >= 0) {
+    const semi = chord.chord[seq] ?? 0;
+    const freq = root * 8 * Math.pow(2, semi / 12);
+    tone(bgmBus, freq, 0.11, "square", 0.022 + drive * 0.012 + musicHeat * 0.007, when);
+    tone(bgmBus, freq * 0.5, 0.12, "triangle", 0.02 + musicHeat * 0.004, when);
+    if (drive > 0.45 || musicHeat >= 1) {
+      tone(bgmBus, freq * (musicHeat >= 3 ? 2 : 1.003), 0.1, "sawtooth", 0.013, when);
+    }
+  }
+
+  /* combo 3+: extra percussion + arp sparkle */
+  if (musicHeat >= 2 && beat % 4 === 0) tone(bgmBus, root * 16, 0.07, "square", 0.018, when);
+  if (musicHeat >= 3 && i % 2 === 0) {
+    const semi = chord.chord[(i / 2) % 4] ?? 0;
+    tone(bgmBus, root * 8 * Math.pow(2, semi / 12) * 2, 0.06, "triangle", 0.016, when);
+  }
+
+  /* FEVER: blazing 16th arpeggio + supersaw octave lead + extra crashes */
+  if (fever) {
+    const semi = chord.chord[i % 4] ?? 0;
+    const arp = root * 8 * Math.pow(2, (semi + (i % 8 >= 4 ? 12 : 0)) / 12);
+    tone(bgmBus, arp * 2, 0.075, "sawtooth", 0.028, when);
+    tone(bgmBus, arp * 2.006, 0.075, "square", 0.014, when);
+    if (seq !== undefined && seq >= 0) {
+      const freq = root * 16 * Math.pow(2, (chord.chord[seq] ?? 0) / 12);
+      tone(bgmBus, freq, 0.09, "square", 0.016, when);
+    }
+    if (beat === 0) crash(when);
+  }
 }
 
 function tickBgm() {
@@ -528,6 +763,11 @@ function tickBgm() {
     scheduleStep(nextAt, step);
     step += 1;
     nextAt += stepDur();
+  }
+  /* duck the BGM slightly while a cheer voice line is playing */
+  if (bgmDuck) {
+    const ducked = nowSec() < activeVoiceUntil ? 0.4 : 1;
+    bgmDuck.gain.setTargetAtTime(ducked, ctx.currentTime, 0.045);
   }
   bgmTimer = window.setTimeout(tickBgm, 60);
 }
