@@ -66,6 +66,29 @@ export const COMBO_GRADE_SPEC: ComboGradeSpec[] = [
 /** Grade voices never play faster than this (a new grade cuts the previous one). */
 export const COMBO_VOICE_MIN_GAP_SEC = 0.9;
 
+/**
+ * v5 beyond-max grades (오메가차 / 인피니티차 / 갓차):
+ * the same unhinged 하이퍼차 shout (combo-7-hyper.mp3) pushed from 1.25 → 1.35
+ * with more presence and a longer stadium echo, capped at 1.35 so it stays intelligible.
+ */
+export type BeyondGradeSpec = { grade: number; text: string; rate: number; presenceDb: number; echo: number; gain: number };
+export const BEYOND_GRADE_SPEC: Record<number, BeyondGradeSpec> = {
+  8: { grade: 8, text: "오메가차!", rate: 1.28, presenceDb: 9.6, echo: 0.45, gain: 1.28 },
+  10: { grade: 10, text: "인피니티차!", rate: 1.31, presenceDb: 10.4, echo: 0.5, gain: 1.3 },
+  12: { grade: 12, text: "인피니티차!", rate: 1.32, presenceDb: 10.8, echo: 0.52, gain: 1.31 },
+  15: { grade: 15, text: "갓차!", rate: 1.34, presenceDb: 11.4, echo: 0.56, gain: 1.32 },
+};
+export const BEYOND_VOICE_MAX_RATE = 1.35;
+
+/** Resolve any grade ≥ 8 to its beyond-max voice spec (rate capped at 1.35). */
+export function beyondGradeSpec(grade: number): BeyondGradeSpec {
+  const g = Math.max(8, Math.floor(grade));
+  if (BEYOND_GRADE_SPEC[g]) return BEYOND_GRADE_SPEC[g]!;
+  if (g < 10) return BEYOND_GRADE_SPEC[8]!;
+  if (g < 15) return { ...BEYOND_GRADE_SPEC[12]!, grade: g, rate: Math.min(BEYOND_VOICE_MAX_RATE, 1.25 + (g - 7) * 0.02) };
+  return { ...BEYOND_GRADE_SPEC[15]!, grade: g, rate: BEYOND_VOICE_MAX_RATE };
+}
+
 const comboBuffers: (AudioBuffer | null)[] = [null, null, null, null, null, null, null];
 const comboLoading = new Set<number>();
 const comboMissing = new Set<number>();
@@ -73,6 +96,7 @@ let activeComboSource: AudioBufferSourceNode | null = null;
 let activeComboUntil = 0;
 let lastComboVoiceAt = -100;
 let lastComboGradePlayed = 0;
+let lastComboRatePlayed = 0;
 let comboVoiceCuts = 0;
 const comboVoiceLog: { grade: number; text: string; rate: number; at: number; combo: number; file: string }[] = [];
 
@@ -288,8 +312,15 @@ export function playVoice(kind: VoiceKind) {
  *   the voice audibly escalates from playful to unhinged
  */
 export function playComboGrade(grade: number, combo = grade) {
-  const g = Math.max(1, Math.min(7, Math.floor(grade)));
-  const spec = COMBO_GRADE_SPEC[g - 1]!;
+  const rawGrade = Math.max(1, Math.floor(grade));
+  const beyond = rawGrade > 7;
+  const g = Math.min(7, rawGrade);
+  const baseSpec = COMBO_GRADE_SPEC[g - 1]!;
+  const bSpec = beyond ? beyondGradeSpec(rawGrade) : null;
+  const spec = bSpec
+    ? { rate: bSpec.rate, presenceDb: bSpec.presenceDb, echo: bSpec.echo, gain: bSpec.gain, text: bSpec.text }
+    : { rate: baseSpec.rate, presenceDb: baseSpec.presenceDb, echo: baseSpec.echo, gain: baseSpec.gain, text: baseSpec.text };
+  const bufferIndex = beyond ? 6 : g - 1;
   if (!voiceAllowed()) return;
   const now = nowSec();
   if (now - lastComboVoiceAt < COMBO_VOICE_MIN_GAP_SEC) return;
@@ -302,14 +333,15 @@ export function playComboGrade(grade: number, combo = grade) {
     }
   }
   lastComboVoiceAt = now;
-  lastComboGradePlayed = g;
-  comboVoiceLog.push({ grade: g, text: spec.text, rate: spec.rate, at: Math.round(now * 1000), combo, file: spec.file });
+  lastComboGradePlayed = rawGrade;
+  lastComboRatePlayed = spec.rate;
+  comboVoiceLog.push({ grade: rawGrade, text: spec.text, rate: spec.rate, at: Math.round(now * 1000), combo, file: baseSpec.file });
   if (comboVoiceLog.length > 60) comboVoiceLog.shift();
 
   /* escalating synth hit + crowd-air layer (lives on the SFX bus) */
-  playGradeFanfare(g);
+  playGradeFanfare(beyond ? 8 : g);
 
-  const buffer = comboBuffers[g - 1];
+  const buffer = comboBuffers[bufferIndex];
   if (buffer && ctx && voiceBus) {
     if (ctx.state === "suspended") void ctx.resume();
     const t0 = ctx.currentTime;
@@ -375,7 +407,7 @@ export function playComboGrade(grade: number, combo = grade) {
     return;
   }
 
-  if (!comboMissing.has(g - 1)) preloadVoices();
+  if (!comboMissing.has(bufferIndex)) preloadVoices();
   /* speech fallback: pitch and rate climb with the grade too */
   if (typeof window !== "undefined" && "speechSynthesis" in window) {
     try {
@@ -398,7 +430,7 @@ export function playComboGrade(grade: number, combo = grade) {
 export function getComboVoiceState() {
   return {
     lastComboGradePlayed,
-    lastComboRate: COMBO_GRADE_SPEC[Math.max(0, lastComboGradePlayed - 1)]?.rate ?? 0,
+    lastComboRate: lastComboRatePlayed,
     cuts: comboVoiceCuts,
   };
 }
@@ -448,6 +480,140 @@ let hot = false;
 let musicTheme = 0;
 let bgmDuck: GainNode | null = null;
 let feverMode = false;
+
+/* ------------------------------------------------------------------ */
+/* v5 BGM: 100% original arcade racing MP3s (race 140 BPM / fever 165) */
+/* ------------------------------------------------------------------ */
+
+export const BGM_TRACKS = {
+  race: "audio/bgm-race.mp3",
+  fever: "audio/bgm-fever.mp3",
+} as const;
+
+export type BgmTrackId = keyof typeof BGM_TRACKS;
+
+const bgmFile = {
+  loading: false,
+  loaded: false,
+  failed: false,
+  buffers: { race: null as AudioBuffer | null, fever: null as AudioBuffer | null },
+  sources: { race: null as AudioBufferSourceNode | null, fever: null as AudioBufferSourceNode | null },
+  gains: { race: null as GainNode | null, fever: null as GainNode | null },
+  rates: { race: 1, fever: 1 },
+  started: false,
+  crossfades: 0,
+  active: "race" as BgmTrackId,
+  combo: 0,
+};
+
+function bgmFileReady() {
+  return bgmFile.loaded && bgmFile.started;
+}
+
+/** Fetch + decode the two original MP3 tracks. Any failure falls back to the procedural synth. */
+function preloadBgmFiles() {
+  if (typeof window === "undefined" || bgmFile.loading || bgmFile.loaded || bgmFile.failed) return;
+  bgmFile.loading = true;
+  void ensure().then(() => {
+    if (!ctx) {
+      bgmFile.loading = false;
+      bgmFile.failed = true;
+      return;
+    }
+    const load = (id: BgmTrackId) =>
+      fetch(pub(`/${BGM_TRACKS[id]}`))
+        .then((res) => {
+          if (!res.ok) throw new Error(`bgm ${id} ${res.status}`);
+          return res.arrayBuffer();
+        })
+        .then((data) => ctx!.decodeAudioData(data));
+    load("race")
+      .then((raceBuf) => {
+        bgmFile.buffers.race = raceBuf;
+        return load("fever")
+          .then((feverBuf) => {
+            bgmFile.buffers.fever = feverBuf;
+          })
+          .catch(() => {
+            bgmFile.buffers.fever = null;
+          });
+      })
+      .then(() => {
+        bgmFile.loaded = true;
+        bgmFile.loading = false;
+        startBgmSources();
+      })
+      .catch(() => {
+        bgmFile.failed = true;
+        bgmFile.loading = false;
+      });
+  });
+}
+
+function applyBgmFileMix(now: number, fade: number) {
+  if (!ctx) return;
+  const active: BgmTrackId = feverMode && bgmFile.sources.fever ? "fever" : "race";
+  bgmFile.active = active;
+  const targets: Record<BgmTrackId, number> = { race: active === "race" ? 1 : 0, fever: active === "fever" ? 1 : 0 };
+  (Object.keys(targets) as BgmTrackId[]).forEach((id) => {
+    const g = bgmFile.gains[id];
+    if (!g) return;
+    g.gain.cancelScheduledValues(now);
+    if (fade <= 0.001) {
+      g.gain.setValueAtTime(targets[id], now);
+    } else {
+      const cur = g.gain.value;
+      g.gain.setValueAtTime(cur, now);
+      g.gain.linearRampToValueAtTime(targets[id], now + fade);
+    }
+  });
+}
+
+function startBgmSources() {
+  if (!ctx || !bgmBus || bgmFile.started) return;
+  const t = ctx.currentTime;
+  (["race", "fever"] as BgmTrackId[]).forEach((id) => {
+    const buf = bgmFile.buffers[id];
+    if (!buf) return;
+    const gain = ctx!.createGain();
+    gain.gain.value = id === "race" ? 1 : 0;
+    gain.connect(bgmBus!);
+    const src = ctx!.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.playbackRate.value = bgmFile.rates[id];
+    src.connect(gain);
+    try {
+      src.start(t);
+    } catch {
+      return;
+    }
+    bgmFile.sources[id] = src;
+    bgmFile.gains[id] = gain;
+  });
+  bgmFile.started = true;
+  applyBgmFileMix(t, 0);
+  if (ctx.state === "suspended") void ctx.resume();
+}
+
+/** Combo intensity nudges the BGM playbackRate slightly (1.00 → 1.08 max). */
+export function setBgmIntensity(combo: number) {
+  const c = Math.max(0, combo);
+  bgmFile.combo = c;
+  const rate = 1 + Math.min(0.08, c * 0.004);
+  bgmFile.rates.race = rate;
+  bgmFile.rates.fever = rate;
+  if (!ctx) return;
+  (["race", "fever"] as BgmTrackId[]).forEach((id) => {
+    const s = bgmFile.sources[id];
+    if (!s) return;
+    try {
+      s.playbackRate.setTargetAtTime(rate, ctx!.currentTime, 0.15);
+    } catch {
+      s.playbackRate.value = rate;
+    }
+  });
+}
 
 let bodyOsc: OscillatorNode | null = null;
 let edgeOsc: OscillatorNode | null = null;
@@ -1097,6 +1263,49 @@ export function playStunt() {
   tone(sfxBus, 1568, 0.4, "triangle", 0.04, now + 0.34);
 }
 
+/**
+ * v5 beyond-max milestone hit (×8 오메가차 / ×10 인피니티차 / ×12 / ×15 갓차 / ×20, ×25, ×30…):
+ * rising synth break → two-tone siren → sub impact → bright ascending arpeggio.
+ * Intensity climbs with the combo count.
+ */
+export function playMilestone(combo: number) {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  const k = Math.min(1, Math.max(0, (combo - 8) / 24));
+  const lift = 0.5 + k * 0.5;
+  /* riser */
+  noiseSweep(sfxBus, now, 0.42, 420 + combo * 12, 5200 + combo * 80, 0.095, 1.3);
+  /* sirens */
+  const siren = 620 + k * 420;
+  tone(sfxBus, siren, 0.2, "sawtooth", 0.08, now, 460);
+  tone(sfxBus, siren * 1.5, 0.2, "square", 0.045, now + 0.16, 520);
+  tone(sfxBus, siren * 2, 0.22, "sawtooth", 0.04, now + 0.32, 620);
+  /* impact */
+  tone(sfxBus, 130, 0.5, "sine", 0.2, now + 0.36, -92);
+  tone(sfxBus, 60, 0.55, "triangle", 0.12, now + 0.36, -26);
+  noise(sfxBus, 0.36, 0.12, now + 0.34, 1400 + k * 1600, "bandpass", 0.7);
+  noise(sfxBus, 0.4, 0.03 + k * 0.02, now + 0.36, 5200 + k * 1600, "highpass", 0.5);
+  /* ascending arpeggio */
+  const notes = [523, 659, 784, 1046, 1318, 1568, 2093, 2637];
+  notes.forEach((f, i) => {
+    tone(sfxBus!, f * lift, 0.14, "square", 0.045, now + 0.4 + i * 0.042);
+    tone(sfxBus!, f * 2 * lift, 0.09, "sawtooth", 0.02, now + 0.4 + i * 0.042);
+  });
+  tone(sfxBus, 1046 * lift * 2, 0.5, "triangle", 0.05, now + 0.78);
+}
+
+/** v5 COMBO BREAK! — descending glitch zap + glass shatter + low thud. */
+export function playComboBreak() {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  tone(sfxBus, 520, 0.22, "sawtooth", 0.09, now, -410);
+  tone(sfxBus, 300, 0.26, "square", 0.07, now + 0.04, -250);
+  tone(sfxBus, 70, 0.3, "sine", 0.14, now, -30);
+  noise(sfxBus, 0.2, 0.1, now + 0.02, 3200, "bandpass", 0.9);
+  noise(sfxBus, 0.16, 0.07, now + 0.09, 6000, "highpass", 0.6);
+  for (let i = 0; i < 4; i++) tone(sfxBus, 1400 - i * 260, 0.09, "triangle", 0.035, now + 0.1 + i * 0.05, -120);
+}
+
 let previewCount = 0;
 
 /** Short preview blip when adjusting the SFX volume slider. */
@@ -1118,11 +1327,32 @@ export function getAudioDebug() {
     bgmGain: bgmBus?.gain.value ?? null,
     voiceGain: voiceBus?.gain.value ?? null,
     previewCount,
+    bgmMode: bgmFile.loaded ? "file" : bgmFile.failed ? "procedural-fallback" : bgmFile.loading ? "loading" : "procedural",
+    bgmFiles: {
+      loaded: bgmFile.loaded,
+      failed: bgmFile.failed,
+      loading: bgmFile.loading,
+      raceDuration: bgmFile.buffers.race?.duration ?? null,
+      feverDuration: bgmFile.buffers.fever?.duration ?? null,
+      active: bgmFile.active,
+      crossfades: bgmFile.crossfades,
+      raceGain: bgmFile.gains.race?.gain.value ?? null,
+      feverGain: bgmFile.gains.fever?.gain.value ?? null,
+      raceRate: bgmFile.rates.race,
+      feverRate: bgmFile.rates.fever,
+      combo: bgmFile.combo,
+      tracks: BGM_TRACKS,
+    },
   };
 }
 
 export function setFever(on: boolean) {
   feverMode = on;
+  if (bgmFileReady() && ctx) {
+    const prev = bgmFile.active;
+    applyBgmFileMix(ctx.currentTime, 0.42);
+    if (bgmFile.active !== prev) bgmFile.crossfades += 1;
+  }
 }
 
 function stepDur() {
@@ -1204,11 +1434,17 @@ function scheduleStep(when: number, index: number) {
 
 function tickBgm() {
   if (!ctx) return;
-  if (nextAt === 0) nextAt = ctx.currentTime + 0.05;
-  while (nextAt < ctx.currentTime + 0.25) {
-    scheduleStep(nextAt, step);
-    step += 1;
-    nextAt += stepDur();
+  /* v5: the two original MP3 tracks take over; the old procedural synth only
+     runs while the files are absent (loading) or if they failed to load */
+  if (!bgmFile.loading && !bgmFile.loaded) {
+    if (nextAt === 0) nextAt = ctx.currentTime + 0.05;
+    while (nextAt < ctx.currentTime + 0.25) {
+      scheduleStep(nextAt, step);
+      step += 1;
+      nextAt += stepDur();
+    }
+  } else if (nextAt !== 0 && bgmFile.loaded) {
+    nextAt = 0;
   }
   /* duck the BGM slightly while a cheer / combo-grade voice line is playing */
   if (bgmDuck) {
@@ -1220,6 +1456,7 @@ function tickBgm() {
 
 export function startBgm() {
   void ensure();
+  preloadBgmFiles();
   if (bgmTimer) return;
   tickBgm();
 }

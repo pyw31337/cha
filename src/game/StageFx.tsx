@@ -1,14 +1,17 @@
 import type { CSSProperties } from "react";
-import { stagePalette } from "@/game/difficulty";
+import { normalizeStage, stagePalette } from "@/game/difficulty";
 
 /* ------------------------------------------------------------------ */
-/* v4 combo-stage transformation layers                                */
-/*  Stage 0: bright coast                                             */
-/*  Stage 1~2: neon lime edges + slim fever rails                    */
-/*  Stage 3: electric cyan, flames begin                             */
-/*  Stage 4: violet/magenta, edge vignette                           */
-/*  Stage 5: gold/amber, madmax steel spikes start                   */
-/*  Stage 6~7: crimson zero zone, white core, max rails + flames     */
+/* v5 combo-stage transformation layers                                */
+/*  Stage 0: bright coast                                              */
+/*  Stage 1~2: neon lime edges + slim fever rails                      */
+/*  Stage 3: electric cyan, flames begin                               */
+/*  Stage 4: violet/magenta, edge vignette                             */
+/*  Stage 5: gold/amber, madmax steel spikes start                     */
+/*  Stage 6~7: crimson zero zone, white core, max rails + flames       */
+/*  Stage 8~9: 오메가차 — deep purple / electric magenta, black-hole sky */
+/*  Stage 10~14: 인피니티차 — gold / white flash overdrive, speed rails  */
+/*  Stage 15+: 갓차 — aurora prism neon cycle (crimson→cyan→gold→purple) */
 /* ------------------------------------------------------------------ */
 
 function stageVars(stage: number): CSSProperties {
@@ -21,17 +24,22 @@ function stageVars(stage: number): CSSProperties {
   };
 }
 
-export function StageFrame({ stage }: { stage: number }) {
-  if (stage <= 0) return null;
-  const s = Math.max(1, Math.min(7, Math.floor(stage)));
+export function StageFrame({ stage, milestonePulse = 0, milestoneSeq = 0 }: { stage: number; milestonePulse?: number; milestoneSeq?: number }) {
+  const s = normalizeStage(stage);
+  if (s <= 0) return null;
   const zero = s >= 6;
   const madmax = s >= 5;
+  const omega = s >= 8;
+  const infinity = s >= 10;
+  const god = s >= 15;
   const dim = s >= 4 ? (zero ? 0 : (s - 3) / 2) : 0; /* 0 → 0.5 at stage 4 → 1 at stage 5 → covered by zero */
+  const tier = god ? "god" : infinity ? "infinity" : omega ? "omega" : "base";
   return (
     <div
       className="pointer-events-none absolute inset-0 z-[7] overflow-hidden"
       data-testid="stage-frame"
       data-stage={s}
+      data-tier={tier}
       style={stageVars(s)}
     >
       {/* edge darkening vignette (stage 4+) — center road stays clear */}
@@ -59,6 +67,43 @@ export function StageFrame({ stage }: { stage: number }) {
       ) : null}
       {/* zero-zone white-hot inner edge (stage 6+) */}
       {zero ? <div className="zero-core absolute inset-0" /> : null}
+
+      {/* v5 오메가차 (×8~9): deep purple / electric magenta + black-hole vortex */}
+      {omega && !infinity ? (
+        <div className="omega-layer absolute inset-0" data-testid="omega-layer">
+          <div className="omega-tint absolute inset-0" />
+          <div className="omega-vortex" aria-hidden="true" />
+          <div className="omega-vortex omega-vortex-b" aria-hidden="true" />
+          <div className="omega-ring absolute inset-0" />
+        </div>
+      ) : null}
+
+      {/* v5 인피니티차 (×10~14): gold / white flash overdrive + blazing speed rails */}
+      {infinity && !god ? (
+        <div className="infinity-layer absolute inset-0" data-testid="infinity-layer">
+          <div className="infinity-tint absolute inset-0" />
+          <div className="infinity-rails" aria-hidden="true" />
+          <div className="infinity-pulse absolute inset-0" />
+        </div>
+      ) : null}
+
+      {/* v5 갓차 (×15+): aurora prism neon cycle */}
+      {god ? (
+        <div className="god-layer absolute inset-0" data-testid="god-layer">
+          <div className="god-aurora" aria-hidden="true" />
+          <div className="god-prism absolute inset-0" />
+        </div>
+      ) : null}
+
+      {/* beyond-max milestone burst (×8, ×10, ×12, ×15, ×20, ×25, ×30…) */}
+      {milestonePulse > 0.01 ? (
+        <div
+          key={`ms-${milestoneSeq}`}
+          className="milestone-burst absolute inset-0"
+          data-testid="milestone-burst"
+          style={{ opacity: Math.min(1, milestonePulse) * 0.7 }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -69,14 +114,15 @@ export function StageFrame({ stage }: { stage: number }) {
 
 export function SideRails({ stage, combo }: { stage: number; combo: number }) {
   if (stage <= 0 || combo <= 0) return null;
-  const s = Math.max(1, Math.min(7, Math.floor(stage)));
+  const s = normalizeStage(stage);
   const pal = stagePalette(s);
   const opacity = s <= 2 ? 0.6 : s === 3 ? 0.72 : s === 4 ? 0.84 : s === 5 ? 0.92 : 1;
   const word = `FEVER ×${combo}   COMBO ×${combo}   ${pal.label.toUpperCase()}!   `;
   const text = word.repeat(6);
+  const tier = s >= 15 ? "god" : s >= 10 ? "infinity" : s >= 8 ? "omega" : "base";
   return (
     <div
-      className="pointer-events-none absolute inset-0 z-[8] overflow-hidden"
+      className={`pointer-events-none absolute inset-0 z-[8] overflow-hidden side-rails-${tier}`}
       data-testid="side-rails"
       data-stage={s}
       style={{ ...stageVars(s), opacity }}
@@ -101,13 +147,15 @@ export function SideRails({ stage, combo }: { stage: number; combo: number }) {
 
 export function ComboImpact({ combo, name }: { combo: number; name: string }) {
   if (combo <= 0) return null;
-  const s = Math.max(1, Math.min(7, Math.floor(combo)));
+  const s = normalizeStage(combo);
   const pal = stagePalette(s);
+  const tier = s >= 15 ? "god" : s >= 10 ? "infinity" : s >= 8 ? "omega" : "base";
   return (
     <div
-      className="combo-impact pointer-events-none absolute inset-0 z-[9] flex items-start justify-center overflow-hidden"
+      className={`combo-impact pointer-events-none absolute inset-0 z-[9] flex items-start justify-center overflow-hidden combo-impact-${tier}`}
       data-testid="combo-impact"
       data-stage={s}
+      data-tier={tier}
       style={stageVars(s)}
     >
       <div className="combo-impact-inner">

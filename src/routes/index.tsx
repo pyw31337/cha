@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { RaceCanvas } from "@/game/RaceCanvas";
 import { InkOverlay } from "@/game/InkOverlay";
 import { ComboImpact, DashCluster, SideRails, StageFrame } from "@/game/StageFx";
-import { DIFFICULTIES, DIFFICULTY_ORDER, stagePalette } from "@/game/difficulty";
+import { DIFFICULTIES, DIFFICULTY_ORDER, normalizeStage, stageForCombo, stagePalette } from "@/game/difficulty";
 import { getAudioDebug, playPreview, unlockAudio } from "@/game/audio";
 import { pub } from "@/game/publicUrl";
 import { CANNON_COOLDOWN, KM, installControls, sim } from "@/game/sim";
@@ -162,11 +162,13 @@ function Home() {
   const sportOn = hud.sport > 0 && !tankOn;
   const sportLow = sportOn && hud.sport <= 1.5;
   const cannonReady = hud.cannonCool <= 0;
-  /* v4 combo stage (0 = bright coast → 7 = zero zone / hyper) */
-  const stage = Math.min(7, Math.max(0, hud.stage || Math.min(7, hud.combo)));
+  /* v5 combo stage (0 = bright coast → 7 zero zone → 8~9 오메가차 → 10~14 인피니티차 → 15+ 갓차) */
+  const stage = hud.stage || stageForCombo(hud.combo);
+  const normStage = normalizeStage(stage);
+  const stageTier = normStage >= 15 ? "god" : normStage >= 10 ? "infinity" : normStage >= 8 ? "omega" : "base";
   const pal = stagePalette(stage);
-  const madmax = stage >= 5;
-  const comboDark = stage >= 4;
+  const madmax = normStage >= 5;
+  const comboDark = normStage >= 4;
   const comboTimeFrac = hud.combo > 0 ? Math.max(0, Math.min(1, hud.comboLeft / Math.max(0.01, hud.comboTimerMax))) : 0;
   const diff = DIFFICULTIES[settings.difficulty] ?? DIFFICULTIES.normal;
 
@@ -209,8 +211,8 @@ function Home() {
 
       {/* ink splatter / shockwave / fever flame canvas */}
       {hud.phase !== "menu" ? <InkOverlay /> : null}
-      {/* v4: combo stage transformation — flames, madmax steel frame, zero zone core */}
-      {hud.phase === "play" ? <StageFrame stage={stage} /> : null}
+      {/* v5: combo stage transformation — flames, madmax steel frame, zero zone core, omega vortex, infinity flash, god aurora */}
+      {hud.phase === "play" ? <StageFrame stage={stage} milestonePulse={hud.milestonePulse} milestoneSeq={hud.milestoneSeq} /> : null}
       {hud.phase === "play" ? <SideRails stage={stage} combo={hud.combo} /> : null}
       {hud.phase === "play" && hud.callout && hud.calloutKind === "combo" ? (
         <ComboImpact key={`impact-${hud.calloutId}`} combo={hud.combo} name={hud.comboName} />
@@ -235,8 +237,9 @@ function Home() {
       {hud.phase === "play" ? (
         <div
           data-testid="hud"
-          data-stage={stage}
-          className={`pointer-events-none absolute inset-0 z-20 ${madmax ? "hud-madmax" : ""}`}
+          data-stage={normStage}
+          data-tier={stageTier}
+          className={`pointer-events-none absolute inset-0 z-20 ${madmax ? "hud-madmax" : ""} ${stageTier !== "base" ? `hud-${stageTier}` : ""}`}
           style={{ ["--stage-main" as string]: pal.main, ["--stage-alt" as string]: pal.alt, ["--stage-rgb" as string]: pal.rgb } as React.CSSProperties}
         >
           <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-black/55 via-black/15 to-transparent" />
@@ -285,7 +288,8 @@ function Home() {
                 <div
                   key={hud.combo}
                   data-testid="combo-badge"
-                  data-grade={Math.min(7, hud.combo)}
+                  data-grade={normStage}
+                  data-tier={stageTier}
                   className={`combo-badge mt-1 flex flex-col gap-0.5 rounded-full border-[3px] border-[#111] px-2 leading-none shadow-[3px_3px_0_#111] sm:px-3 ${
                     comboDark ? "" : comboBadgeClass(hud.combo)
                   }`}
@@ -463,7 +467,7 @@ function Home() {
               <div
                 key={hud.calloutId}
                 data-testid="combo-callout"
-                className="callout callout-big pointer-events-none absolute top-[19%] left-1/2 z-30 -translate-x-1/2 text-center font-display whitespace-nowrap text-[#ffe14a]"
+                className="callout callout-big pointer-events-none absolute top-[19%] left-1/2 z-30 text-center font-display whitespace-nowrap text-[#ffe14a]"
                 style={{
                   fontSize: `clamp(${32 + Math.min(3, hud.combo - 5) * 4}px, ${9 + Math.min(3, hud.combo - 5) * 1}vw, ${58 + Math.min(3, hud.combo - 5) * 5}px)`,
                 }}
@@ -474,7 +478,7 @@ function Home() {
               <div
                 key={hud.calloutId}
                 data-testid="callout"
-                className={`callout pointer-events-none absolute top-[19%] left-1/2 z-30 -translate-x-1/2 text-center font-display whitespace-nowrap ${calloutClass(
+                className={`callout pointer-events-none absolute top-[19%] left-1/2 z-30 text-center font-display whitespace-nowrap ${calloutClass(
                   hud.calloutKind,
                   hud.combo,
                 )}`}
@@ -1042,6 +1046,8 @@ function comboBadgeClass(combo: number) {
 
 function calloutClass(kind: string, combo: number) {
   /* v3: compact, crisp callouts — never cover the road ahead */
+  if (kind === "break") return "callout-break text-[clamp(26px,7.2vw,56px)] text-[#ff3b3b]";
+  if (kind === "milestone") return "callout-milestone text-[clamp(24px,7.6vw,58px)] text-[#fff6a8]";
   if (kind === "crash") return "callout-crash text-[clamp(40px,12vw,84px)] text-[#ff3b3b]";
   if (kind === "cp") return "callout-cp text-[clamp(22px,6.5vw,46px)] text-[#7fe9ff]";
   if (kind === "turbo") return "callout-turbo text-[clamp(26px,8vw,56px)] text-[#ffb347]";

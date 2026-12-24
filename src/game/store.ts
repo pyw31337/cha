@@ -12,7 +12,7 @@ export type Floater = {
   tone: "score" | "gold" | "fuel" | "turbo" | "air";
 };
 
-export type CalloutKind = "combo" | "cp" | "crash" | "turbo" | "smash" | "info" | "fever" | "tank" | "sport" | "stunt";
+export type CalloutKind = "combo" | "cp" | "crash" | "turbo" | "smash" | "info" | "fever" | "tank" | "sport" | "stunt" | "milestone" | "break";
 
 type HudState = {
   phase: Phase;
@@ -26,6 +26,11 @@ type HudState = {
   stage: number;
   darkMix: number;
   zeroMix: number;
+  omegaMix: number;
+  infinityMix: number;
+  godMix: number;
+  milestonePulse: number;
+  milestoneSeq: number;
   difficulty: string;
   callout: string;
   calloutKind: CalloutKind;
@@ -75,6 +80,11 @@ export const useHud = create<HudState>((set) => ({
   stage: 0,
   darkMix: 0,
   zeroMix: 0,
+  omegaMix: 0,
+  infinityMix: 0,
+  godMix: 0,
+  milestonePulse: 0,
+  milestoneSeq: 0,
   difficulty: "normal",
   callout: "",
   calloutKind: "info",
@@ -92,10 +102,10 @@ export const useHud = create<HudState>((set) => ({
   feverLeft: 0,
   feverMax: 6,
   tank: 0,
-  tankMax: 8.5,
+  tankMax: 5,
   cannonCool: 0,
   sport: 0,
-  sportMax: 7,
+  sportMax: 3.5,
   stunt: null,
   stuntName: "",
   grounded: true,
