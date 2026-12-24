@@ -110,11 +110,20 @@ const HERO_URLS = [
   pub("/sprites/hero-l2.png"),
   pub("/sprites/hero-air.png"),
 ];
-const TRAFFIC_URLS = [
-  pub("/sprites/car-blue.png"),
-  pub("/sprites/car-red.png"),
-  pub("/sprites/car-orange.png"),
+const TRAFFIC_SETS = [
+  [pub("/sprites/car-blue-r.png"), pub("/sprites/car-blue.png"), pub("/sprites/car-blue-l.png")],
+  [pub("/sprites/car-red-r.png"), pub("/sprites/car-red.png"), pub("/sprites/car-red-l.png")],
+  [pub("/sprites/car-orange-r.png"), pub("/sprites/car-orange.png"), pub("/sprites/car-orange-l.png")],
 ];
+const TRUCK_ANGLES = [pub("/sprites/truck-r.png"), pub("/sprites/truck.png"), pub("/sprites/truck-l.png")];
+const BARRIER_ANGLES = [pub("/sprites/barrier-r.png"), pub("/sprites/barrier.png"), pub("/sprites/barrier-l.png")];
+const FUEL_ANGLES = [pub("/sprites/fuel-r.png"), pub("/sprites/fuel.png"), pub("/sprites/fuel-l.png")];
+const COIN_ANGLES = [pub("/sprites/coin-r.png"), pub("/sprites/coin.png"), pub("/sprites/coin-l.png")];
+const BOX_ANGLES = [pub("/sprites/box-r.png"), pub("/sprites/box.png"), pub("/sprites/box-l.png")];
+const PALM_ANGLES = [pub("/sprites/palm-far.png"), pub("/sprites/palm.png"), pub("/sprites/palm-near.png")];
+const SHOP_ANGLES = [pub("/sprites/shop-far.png"), pub("/sprites/shop.png"), pub("/sprites/shop-near.png")];
+const HOTEL_ANGLES = [pub("/sprites/hotel-far.png"), pub("/sprites/hotel.png"), pub("/sprites/hotel-near.png")];
+const LAMP_ANGLES = [pub("/sprites/lamp-far.png"), pub("/sprites/lamp.png"), pub("/sprites/lamp-near.png")];
 const FLIP_URLS = [
   pub("/sprites/flip-1.png"),
   pub("/sprites/flip-2.png"),
@@ -155,6 +164,41 @@ function spriteMaterial(url: string) {
   });
 }
 
+function applyAngle(mats: THREE.MeshBasicMaterial[], frame: number) {
+  const max = Math.max(0, mats.length - 1);
+  const f = THREE.MathUtils.clamp(frame, 0, max);
+  const i0 = Math.min(max, Math.floor(f));
+  const i1 = Math.min(max, i0 + 1);
+  const frac = f - i0;
+  mats.forEach((mat, index) => {
+    let opacity = 0;
+    if (index === i0) opacity = 1 - frac;
+    if (index === i1) opacity = Math.max(opacity, frac);
+    mat.opacity = opacity;
+  });
+}
+
+function makeAngleSet(urls: string[]) {
+  const mid = Math.floor((urls.length - 1) / 2);
+  return urls.map((url, index) => {
+    const mat = spriteMaterial(url);
+    mat.opacity = index === mid ? 1 : 0;
+    return mat;
+  });
+}
+
+function yawFrame(x: number, z: number, camera: THREE.Vector3, steps: number) {
+  const yaw = Math.atan2(x - camera.x, Math.max(0.6, camera.z - z));
+  const t = THREE.MathUtils.clamp(yaw / 0.48, -1, 1);
+  return ((t + 1) / 2) * (steps - 1);
+}
+
+function depthFrame(z: number, cameraZ: number, steps: number) {
+  const ahead = cameraZ - z;
+  const t = 1 - THREE.MathUtils.clamp((ahead - 2.5) / 26, 0, 1);
+  return t * (steps - 1);
+}
+
 const standAt = new THREE.Vector3();
 
 function standOnRoad(object: THREE.Object3D, camera: THREE.Camera, roll = 0) {
@@ -163,15 +207,6 @@ function standOnRoad(object: THREE.Object3D, camera: THREE.Camera, roll = 0) {
   const dz = camera.position.z - standAt.z;
   object.rotation.set(0, Math.atan2(dx, dz), roll);
 }
-
-const trafficMats = TRAFFIC_URLS.map(spriteMaterial);
-const propMats = {
-  truck: spriteMaterial(pub("/sprites/truck.png")),
-  barrier: spriteMaterial(pub("/sprites/barrier.png")),
-  fuel: spriteMaterial(pub("/sprites/fuel.png")),
-  coin: spriteMaterial(pub("/sprites/coin.png")),
-  box: spriteMaterial(pub("/sprites/box.png")),
-};
 
 function paintFrames(mats: THREE.MeshBasicMaterial[], frame: number, loop: boolean) {
   const count = mats.length;
@@ -422,17 +457,48 @@ function BoostStreak() {
   );
 }
 
+function AnglePlanes({
+  mats,
+  size,
+  position = [0, 0, 0],
+}: {
+  mats: THREE.MeshBasicMaterial[];
+  size: [number, number];
+  position?: [number, number, number];
+}) {
+  return (
+    <group position={position}>
+      {mats.map((mat, index) => (
+        <mesh key={index} material={mat} renderOrder={2}>
+          <planeGeometry args={size} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function showAngle(mats: THREE.MeshBasicMaterial[], show: boolean, frame: number) {
+  if (!show) {
+    mats.forEach((mat) => {
+      mat.opacity = 0;
+    });
+    return;
+  }
+  applyAngle(mats, frame);
+}
+
 function Actor({ index }: { index: number }) {
   const root = useRef<THREE.Group>(null);
   const face = useRef<THREE.Group>(null);
-  const cars = useRef<(THREE.Mesh | null)[]>([]);
-  const truck = useRef<THREE.Mesh>(null);
-  const barrier = useRef<THREE.Mesh>(null);
-  const fuel = useRef<THREE.Mesh>(null);
-  const coin = useRef<THREE.Mesh>(null);
-  const box = useRef<THREE.Mesh>(null);
   const stripe = useRef<THREE.Group>(null);
   const oil = useRef<THREE.Group>(null);
+  const camera = useThree((state) => state.camera);
+  const carSets = useMemo(() => TRAFFIC_SETS.map((urls) => makeAngleSet(urls)), []);
+  const truckSet = useMemo(() => makeAngleSet(TRUCK_ANGLES), []);
+  const barrierSet = useMemo(() => makeAngleSet(BARRIER_ANGLES), []);
+  const fuelSet = useMemo(() => makeAngleSet(FUEL_ANGLES), []);
+  const coinSet = useMemo(() => makeAngleSet(COIN_ANGLES), []);
+  const boxSet = useMemo(() => makeAngleSet(BOX_ANGLES), []);
 
   useFrame(() => {
     const actor = sim.actors[index];
@@ -442,21 +508,20 @@ function Actor({ index }: { index: number }) {
     if (!group.visible) return;
     group.position.set(actor.lane * LANE_W, 0, actor.z);
     group.rotation.y = 0;
-    if (coin.current) coin.current.rotation.z = actor.kind === "coin" ? sim.scroll * 0.7 : 0;
-    if (box.current) box.current.rotation.z = actor.kind === "box" ? sim.scroll * 0.45 : 0;
     if (face.current) {
       face.current.visible = actor.kind !== "stripe" && actor.kind !== "oil";
       const tumble = actor.flip > 0 ? (1 - actor.flip / 0.72) * Math.PI * 2 : 0;
       face.current.rotation.set(0, 0, tumble);
     }
-    cars.current.forEach((node, color) => {
-      if (node) node.visible = actor.kind === "car" && actor.color % trafficMats.length === color;
+    const frame = yawFrame(group.position.x, group.position.z, camera.position, 3);
+    carSets.forEach((mats, color) => {
+      showAngle(mats, actor.kind === "car" && actor.color % carSets.length === color, frame);
     });
-    if (truck.current) truck.current.visible = actor.kind === "truck";
-    if (barrier.current) barrier.current.visible = actor.kind === "barrier";
-    if (fuel.current) fuel.current.visible = actor.kind === "fuel";
-    if (coin.current) coin.current.visible = actor.kind === "coin";
-    if (box.current) box.current.visible = actor.kind === "box";
+    showAngle(truckSet, actor.kind === "truck", frame);
+    showAngle(barrierSet, actor.kind === "barrier", frame);
+    showAngle(fuelSet, actor.kind === "fuel", frame);
+    showAngle(coinSet, actor.kind === "coin", frame);
+    showAngle(boxSet, actor.kind === "box", frame);
     if (stripe.current) stripe.current.visible = actor.kind === "stripe";
     if (oil.current) oil.current.visible = actor.kind === "oil";
   });
@@ -464,34 +529,14 @@ function Actor({ index }: { index: number }) {
   return (
     <group ref={root} visible={false}>
       <group ref={face} position={[0, 1.12, 0]}>
-        {trafficMats.map((mat, colorIndex) => (
-          <mesh
-            key={TRAFFIC_URLS[colorIndex]}
-            ref={(node) => {
-              cars.current[colorIndex] = node;
-            }}
-            material={mat}
-            visible={false}
-            renderOrder={2}
-          >
-            <planeGeometry args={[2.3, 2.3]} />
-          </mesh>
+        {carSets.map((mats, color) => (
+          <AnglePlanes key={color} mats={mats} size={[2.3, 2.3]} />
         ))}
-        <mesh ref={truck} material={propMats.truck} visible={false} position={[0, 0.18, 0]} renderOrder={2}>
-          <planeGeometry args={[2.25, 2.45]} />
-        </mesh>
-        <mesh ref={barrier} material={propMats.barrier} visible={false} renderOrder={2}>
-          <planeGeometry args={[1.7, 1.35]} />
-        </mesh>
-        <mesh ref={fuel} material={propMats.fuel} visible={false} renderOrder={2}>
-          <planeGeometry args={[0.85, 0.85]} />
-        </mesh>
-        <mesh ref={coin} material={propMats.coin} visible={false} renderOrder={2}>
-          <planeGeometry args={[0.7, 0.7]} />
-        </mesh>
-        <mesh ref={box} material={propMats.box} visible={false} renderOrder={2}>
-          <planeGeometry args={[0.82, 0.82]} />
-        </mesh>
+        <AnglePlanes mats={truckSet} size={[2.25, 2.7]} position={[0, 0.18, 0]} />
+        <AnglePlanes mats={barrierSet} size={[1.7, 1.35]} />
+        <AnglePlanes mats={fuelSet} size={[0.85, 0.85]} />
+        <AnglePlanes mats={coinSet} size={[0.7, 0.7]} />
+        <AnglePlanes mats={boxSet} size={[0.82, 0.82]} />
       </group>
       <group ref={stripe} visible={false}>
         <Block args={[1.5, 0.04, 0.28]} position={[0, 0.05, 0.7]} color="#ffe14a" shell={false} />
@@ -614,7 +659,7 @@ function SpeedStreaks() {
 }
 
 function Ribbon({
-  url,
+  urls,
   count,
   spacing,
   x,
@@ -622,7 +667,7 @@ function Ribbon({
   size,
   z0 = 18,
 }: {
-  url: string;
+  urls: string[];
   count: number;
   spacing: number;
   x: number;
@@ -630,24 +675,43 @@ function Ribbon({
   size: [number, number];
   z0?: number;
 }) {
-  const mat = useMemo(() => spriteMaterial(url), [url]);
+  const sets = useMemo(
+    () =>
+      Array.from({ length: count }, () =>
+        urls.map((url, index) => {
+          const mat = spriteMaterial(url);
+          mat.opacity = index === 0 ? 1 : 0;
+          return mat;
+        }),
+      ),
+    [urls, count],
+  );
   const ref = useRef<THREE.Group>(null);
-  const facing = x < 0 ? -Math.PI / 2 : Math.PI / 2;
+  const camera = useThree((state) => state.camera);
   useFrame(() => {
     const group = ref.current;
     if (!group) return;
     const shift = sim.scroll % spacing;
     group.children.forEach((child, index) => {
-      child.position.set(x, y, z0 - index * spacing + shift);
-      child.rotation.set(0, facing, 0);
+      const z = z0 - index * spacing + shift;
+      child.position.set(x, y, z);
+      const dx = camera.position.x - x;
+      const dz = camera.position.z - z;
+      child.rotation.set(0, Math.atan2(dx, dz), 0);
+      const mats = sets[index];
+      if (mats) applyAngle(mats, depthFrame(z, camera.position.z, mats.length));
     });
   });
   return (
     <group ref={ref}>
-      {Array.from({ length: count }, (_, index) => (
-        <mesh key={index} material={mat} renderOrder={1}>
-          <planeGeometry args={size} />
-        </mesh>
+      {sets.map((mats, index) => (
+        <group key={index}>
+          {mats.map((mat, frame) => (
+            <mesh key={frame} material={mat} renderOrder={1}>
+              <planeGeometry args={size} />
+            </mesh>
+          ))}
+        </group>
       ))}
     </group>
   );
@@ -656,10 +720,10 @@ function Ribbon({
 function Coast() {
   return (
     <>
-      <Ribbon url={pub("/sprites/palm.png")} count={8} spacing={22} x={9.2} y={2.1} size={[4.6, 4.2]} />
-      <Ribbon url={pub("/sprites/shop.png")} count={7} spacing={18} x={-8.6} y={1.45} size={[8.2, 3.0]} />
-      <Ribbon url={pub("/sprites/hotel.png")} count={5} spacing={28} x={-13.4} y={3.2} size={[5.4, 6.6]} z0={4} />
-      <Ribbon url={pub("/sprites/lamp.png")} count={12} spacing={12} x={-7.15} y={1.7} size={[0.5, 3.3]} z0={8} />
+      <Ribbon urls={PALM_ANGLES} count={8} spacing={22} x={9.2} y={2.1} size={[4.6, 4.2]} />
+      <Ribbon urls={SHOP_ANGLES} count={7} spacing={18} x={-8.6} y={1.45} size={[8.2, 3.0]} />
+      <Ribbon urls={HOTEL_ANGLES} count={5} spacing={28} x={-13.4} y={3.2} size={[5.4, 6.6]} z0={4} />
+      <Ribbon urls={LAMP_ANGLES} count={12} spacing={12} x={-7.15} y={1.7} size={[0.7, 3.3]} z0={8} />
     </>
   );
 }
