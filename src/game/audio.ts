@@ -211,8 +211,39 @@ export function playTire() {
   noise(sfxBus, 0.09, 0.035, ctx.currentTime, 1400, "bandpass", 1.6);
 }
 
+let musicHeat = 0;
+
+export function setHeat(combo: number) {
+  musicHeat = combo >= 4 ? 3 : combo >= 3 ? 2 : combo >= 2 ? 1 : 0;
+}
+
+export function playCombo(n: number) {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  const stab = (notes: number[], gap: number, gain = 0.05) => {
+    notes.forEach((freq, i) => tone(sfxBus!, freq, 0.1, "square", gain, now + i * gap));
+  };
+  if (n <= 1) {
+    tone(sfxBus, 660, 0.08, "square", 0.04, now, 90);
+    return;
+  }
+  if (n === 2) {
+    stab([523, 659, 784], 0.09);
+    return;
+  }
+  if (n === 3) {
+    stab([392, 523, 659, 784], 0.08);
+    noise(sfxBus, 0.22, 0.045, now, 1800, "highpass", 0.5);
+    return;
+  }
+  const notes = n === 4 ? [523, 659, 784, 1046, 784] : [659, 784, 1046, 1318, 1568];
+  stab(notes, 0.07, 0.048);
+  noise(sfxBus, 0.3, 0.06, now, 2400, "highpass", 0.4);
+  tone(sfxBus, 110, 0.28, "sawtooth", 0.04, now, 70);
+}
+
 function stepDur() {
-  return 0.168 - drive * 0.038;
+  return 0.168 - drive * 0.038 - musicHeat * 0.01;
 }
 
 function scheduleStep(when: number, index: number) {
@@ -220,12 +251,16 @@ function scheduleStep(when: number, index: number) {
   const i = index % 16;
   if (KICK[i]) kick(when);
   if (SNARE[i]) snare(when);
-  hat(when, i % 4 === 2);
+  hat(when, i % 4 === 2 || musicHeat > 0);
   const bass = BASS[i];
-  if (bass) tone(bgmBus, bass, 0.12, "square", 0.07, when);
+  if (bass) tone(bgmBus, bass, 0.12, "square", 0.07 + musicHeat * 0.012, when);
+  if (musicHeat >= 2 && bass && i % 2 === 0) tone(bgmBus, bass * 2, 0.08, "sawtooth", 0.03, when);
   const lead = LEAD[i];
-  if (lead) tone(bgmBus, lead, 0.1, "square", 0.02 + drive * 0.012, when);
-  if (drive > 0.45 && lead) tone(bgmBus, lead * 0.5, 0.1, "sawtooth", 0.012, when);
+  if (lead) tone(bgmBus, lead, 0.1, "square", 0.02 + drive * 0.012 + musicHeat * 0.008, when);
+  if ((drive > 0.45 || musicHeat >= 1) && lead) {
+    tone(bgmBus, lead * (musicHeat >= 3 ? 2 : 0.5), 0.1, "square", 0.014, when);
+  }
+  if (musicHeat >= 3 && i % 4 === 0) tone(bgmBus, 1174, 0.08, "square", 0.02, when);
 }
 
 function tickBgm() {

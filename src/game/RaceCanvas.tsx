@@ -596,6 +596,10 @@ function Sparks() {
     geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     return geometry;
   }, []);
+  const mat = useMemo(
+    () => new THREE.PointsMaterial({ color: "#fff6d0", size: 0.18, sizeAttenuation: true }),
+    [],
+  );
   useFrame(() => {
     const attr = geom.getAttribute("position") as THREE.BufferAttribute;
     const arr = attr.array as Float32Array;
@@ -610,13 +614,43 @@ function Sparks() {
       arr[i * 3 + 1] = spark.y;
       arr[i * 3 + 2] = spark.z;
     });
-    if (!hot) return;
+    mat.color.set(sim.flare > 0.05 ? "#ff9a1a" : "#fff6d0");
+    mat.size = sim.flare > 0.05 ? 0.36 : 0.18;
+    if (!hot && sim.flare <= 0) return;
     attr.needsUpdate = true;
   });
   return (
-    <points geometry={geom}>
-      <pointsMaterial color="#fff6d0" size={0.18} sizeAttenuation />
-    </points>
+    <points geometry={geom} material={mat} />
+  );
+}
+
+function GrazeFlash() {
+  const mat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#ffb15a",
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    [],
+  );
+  const ref = useRef<THREE.Mesh>(null);
+  useFrame(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const on = sim.flare > 0.04 && sim.status === "play";
+    mesh.visible = on;
+    mat.opacity = on ? sim.flare * 0.85 : 0;
+    mesh.position.set(sim.x, 0.7 + sim.y, 0.2);
+    mesh.scale.setScalar(1 + sim.flare * 1.6);
+  });
+  return (
+    <mesh ref={ref} material={mat} visible={false}>
+      <ringGeometry args={[0.35, 0.85, 16]} />
+    </mesh>
   );
 }
 
@@ -675,6 +709,7 @@ function Scene() {
         <Actor key={index} index={index} />
       ))}
       <Sparks />
+      <GrazeFlash />
       <BoostStreak />
       <Rig />
     </>

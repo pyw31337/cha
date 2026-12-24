@@ -117,7 +117,13 @@ function Home() {
 
       {hud.callout ? (
         <p
-          className="pointer-events-none absolute top-[16%] left-1/2 z-10 -translate-x-1/2 font-display text-5xl text-[#ffe14a]"
+          className={`pointer-events-none absolute top-[16%] left-1/2 z-10 -translate-x-1/2 font-display ${
+            hud.callout === "기똥차" || hud.callout === "대단차" || hud.callout === "초월차" || hud.callout === "전설차" || hud.callout === "신차"
+              ? "text-7xl text-[#ff3b3b]"
+              : hud.callout === "기가차"
+                ? "text-6xl text-[#ff8a1e]"
+                : "text-5xl text-[#ffe14a]"
+          }`}
           style={stroke}
         >
           {hud.callout === "충돌" ? "쾅" : hud.callout}

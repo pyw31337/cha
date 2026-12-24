@@ -1,5 +1,12 @@
-import { playBoost, playCheckpoint, playCoin, playCrash, playFuel, playJump, playPass, playSkid, playStripe, playTire, playTurbo, setEngine } from "@/game/audio";
+import { playBoost, playCheckpoint, playCoin, playCombo, playCrash, playFuel, playJump, playPass, playSkid, playStripe, playTire, playTurbo, setEngine, setHeat } from "@/game/audio";
 import { useHud, type Floater, type Phase } from "@/game/store";
+
+const COMBO_NAMES = ["", "차", "차차차", "기가차", "기똥차", "대단차", "초월차", "전설차"];
+
+function comboName(combo: number) {
+  if (combo < COMBO_NAMES.length) return COMBO_NAMES[combo] ?? "차";
+  return "신차";
+}
 
 export const LANE_W = 2.45;
 const KM = 320;
@@ -47,6 +54,8 @@ export class Sim {
   distance = 0;
   fuel = 100;
   combo = 0;
+  comboLeft = 0;
+  flare = 0;
   best = readBest();
   shake = 0;
   visualYaw = 0;
@@ -118,6 +127,9 @@ export class Sim {
     this.distance = 0;
     this.fuel = 100;
     this.combo = 0;
+    this.comboLeft = 0;
+    this.flare = 0;
+    setHeat(0);
     this.boost = 0;
     this.rush = 0;
     this.slip = false;
@@ -150,6 +162,15 @@ export class Sim {
     this.shake = Math.max(0, this.shake - dt * 1.8);
     this.stepSparks(dt);
     this.stepFloaters(dt);
+
+    if (this.flare > 0) this.flare = Math.max(0, this.flare - dt);
+    if (this.comboLeft > 0) {
+      this.comboLeft -= dt;
+      if (this.comboLeft <= 0) {
+        this.combo = 0;
+        setHeat(0);
+      }
+    }
 
     if (this.status !== "play") {
       this.speed = 0;
@@ -232,9 +253,11 @@ export class Sim {
     for (let s = 0; s < steps; s++) {
       for (const actor of this.actors) {
         if (!actor.alive || actor.flip > 0) continue;
+        const before = actor.z;
         actor.z += step;
         this.collide(actor);
         if (this.status !== "play") return;
+        if (actor.alive && before < 0.2 && actor.z >= 0.2) this.considerGraze(actor);
         if (actor.alive && actor.z > 2.2) {
           if ((actor.kind === "car" || actor.kind === "truck") && !actor.scored) {
             this.awardPass(actor);
@@ -372,6 +395,8 @@ export class Sim {
     this.fuel = Math.max(0, this.fuel - hit);
     this.speed = Math.min(this.speed, 9);
     this.combo = 0;
+    this.comboLeft = 0;
+    setHeat(0);
     this.shake = 0.7;
     this.burst(this.x, 0.5, 0);
     this.popCallout("충돌");
@@ -382,22 +407,68 @@ export class Sim {
   private destroy(actor: Actor, pts: number) {
     actor.alive = false;
     actor.scored = true;
+    if (actor.kind === "car" || actor.kind === "truck") {
+      this.cheer(actor, 1);
+      return;
+    }
     this.points += pts;
-    this.combo += 1;
     this.passes += 1;
     this.floater(String(pts), (actor.lane / 2) * 0.45);
     this.burst(actor.lane * LANE_W, 0.8, actor.z);
     playPass();
   }
 
+  private considerGraze(actor: Actor) {
+    if (actor.scored || !actor.alive || actor.flip > 0) return;
+    if (actor.kind !== "car" && actor.kind !== "truck") return;
+    const gap = Math.abs(actor.lane * LANE_W - this.x);
+    const hit = LANE_W * (actor.kind === "truck" ? 0.5 : 0.4);
+    const close = LANE_W * 1.2;
+    if (gap <= hit || gap > close) return;
+    actor.scored = true;
+    const tightness = 1 - (gap - hit) / (close - hit);
+    this.cheer(actor, tightness);
+  }
+
+  private cheer(actor: Actor, tightness: number) {
+    this.combo += 1;
+    this.comboLeft = 2.8;
+    const base = actor.kind === "truck" ? 220 : 140;
+    const pts = Math.round((base + tightness * 120) * (1 + (this.combo - 1) * 0.55));
+    this.points += pts;
+    this.passes += 1;
+    const name = comboName(this.combo);
+    this.floater(`${pts}`, (actor.lane / 2) * 0.45);
+    this.popCallout(name);
+    this.calloutLife = 1.05;
+    this.flare = Math.min(0.85, 0.28 + this.combo * 0.1);
+    this.shake = Math.min(0.5, 0.1 + this.combo * 0.05);
+    this.flame(this.x, actor.z);
+    playCombo(this.combo);
+    setHeat(this.combo);
+  }
+
+  private flame(x: number, z: number) {
+    const n = 10 + this.combo * 4;
+    for (let i = 0; i < n; i++) {
+      const spark = this.sparks[this.sparkCursor % this.sparks.length];
+      this.sparkCursor += 1;
+      if (!spark) continue;
+      spark.x = x + (Math.random() - 0.5) * 1.4;
+      spark.y = 0.4 + Math.random() * 0.6;
+      spark.z = z;
+      spark.vx = (Math.random() - 0.5) * 7;
+      spark.vy = 4 + Math.random() * 9;
+      spark.vz = (Math.random() - 0.5) * 3;
+      spark.life = 0.28 + Math.random() * 0.28;
+    }
+  }
+
   private awardPass(actor: Actor) {
     actor.scored = true;
-    this.combo += 1;
     this.passes += 1;
-    const pts = 40 + this.combo * 15;
-    this.points += pts;
-    this.floater(String(pts), (actor.lane / 2) * 0.5);
-    if (this.combo % 5 === 0) this.popCallout(`${this.combo} 콤보`);
+    this.points += 30;
+    this.floater("30", (actor.lane / 2) * 0.5);
   }
 
   private seedRoad() {
