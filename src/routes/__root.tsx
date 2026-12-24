@@ -5,7 +5,7 @@ import appCss from "../styles.css?url";
 
 const asset = (path: string) => `${import.meta.env.BASE_URL}${path.replace(/^\//, "")}`;
 
-const APP_NAME = "잉크 질주";
+const APP_NAME = "박서준 차차차";
 
 export const Route = createRootRoute({
   head: () => ({

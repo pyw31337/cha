@@ -1,4 +1,4 @@
-import { blip, setEngine } from "@/game/audio";
+import { blip, playCrash, setEngine } from "@/game/audio";
 import { useHud, type Floater, type Phase } from "@/game/store";
 
 export const LANE_W = 2.45;
@@ -370,6 +370,7 @@ export class Sim {
     this.shake = 0.7;
     this.burst(this.x, 0.5, 0);
     this.popCallout("충돌");
+    playCrash();
     blip(90, 0.16, "sawtooth", 0.05);
     if (this.fuel <= 0) this.gameOver();
   }

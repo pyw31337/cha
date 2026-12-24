@@ -345,28 +345,13 @@ function Player() {
     const card = face.current;
     if (!body || !card) return;
     body.position.set(sim.x, sim.y, 0);
-    card.rotation.set(0, 0, 0);
-    const yaw = THREE.MathUtils.clamp(sim.visualYaw / 0.7, -1, 1);
-    const frame = ((yaw + 1) / 2) * 4;
-    const i0 = Math.min(4, Math.floor(frame));
-    const i1 = Math.min(4, i0 + 1);
-    const frac = frame - i0;
     const flipping = sim.wreck > 0.02;
-    const flipFrame = flipping ? (1 - sim.wreck / 0.72) * (flips.length - 1) : 0;
-    const f0 = Math.min(flips.length - 1, Math.floor(flipFrame));
-    const f1 = Math.min(flips.length - 1, f0 + 1);
-    const ffrac = flipFrame - f0;
+    card.rotation.set(0, 0, flipping ? (1 - sim.wreck / 0.72) * Math.PI * 2 : 0);
     mats.forEach((mat, index) => {
-      let opacity = 0;
-      if (index === i0) opacity = 1 - frac;
-      if (index === i1) opacity = Math.max(opacity, frac);
-      mat.opacity = flipping ? 0 : opacity;
+      mat.opacity = index === 2 ? 1 : 0;
     });
-    flips.forEach((mat, index) => {
-      let opacity = 0;
-      if (flipping && index === f0) opacity = 1 - ffrac;
-      if (flipping && index === f1) opacity = Math.max(opacity, ffrac);
-      mat.opacity = opacity;
+    flips.forEach((mat) => {
+      mat.opacity = 0;
     });
     if (sim.shake > prevShake.current + 0.12) hitPulse.current += 1;
     prevShake.current = sim.shake;

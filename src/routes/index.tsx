@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { RaceCanvas } from "@/game/RaceCanvas";
-import { unlockAudio } from "@/game/audio";
+import { unlockAudio, playJump, playTurbo } from "@/game/audio";
+import { getSettings, updateSettings, type Settings } from "@/game/settings";
+import { pub } from "@/game/publicUrl";
 import { sim, installControls } from "@/game/sim";
 import { useHud } from "@/game/store";
 
@@ -16,6 +18,8 @@ function Home() {
   const hud = useHud();
   const [ready, setReady] = useState(false);
   const [pausedOn, setPausedOn] = useState(false);
+  const [settingsOn, setSettingsOn] = useState(false);
+  const [settings, setSettings] = useState<Settings>(() => getSettings());
   const paused = useRef(false);
 
   useEffect(() => {
@@ -92,6 +96,18 @@ function Home() {
         </p>
       </div>
 
+      <button
+        type="button"
+        aria-label="설정"
+        className="absolute top-14 right-2 z-40 flex size-10 items-center justify-center rounded-full border-2 border-white/80 bg-black/45 text-lg text-white"
+        onClick={() => {
+          unlockAudio();
+          setSettingsOn(true);
+        }}
+      >
+        ⚙
+      </button>
+
       <p
         className="pointer-events-none absolute top-3 right-3 z-10 font-display text-3xl text-white"
         style={stroke}
@@ -136,62 +152,161 @@ function Home() {
       </div>
 
       {hud.phase === "play" && !pausedOn ? (
-        <div className="absolute inset-x-0 bottom-1 z-20 flex items-end justify-between px-1 pb-[max(4px,env(safe-area-inset-bottom))]">
-          <LaneButton label="왼쪽" code="ArrowLeft">
-            <Chevron dir="left" />
-          </LaneButton>
-          <div className="flex flex-col items-center gap-2">
+        <>
+          <div
+            className="absolute inset-y-0 left-0 z-10 w-1/2"
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.currentTarget.setPointerCapture(event.pointerId);
+              holdKey("ArrowLeft", true);
+              holdKey("ArrowRight", false);
+            }}
+            onPointerUp={() => holdKey("ArrowLeft", false)}
+            onPointerCancel={() => holdKey("ArrowLeft", false)}
+          />
+          <div
+            className="absolute inset-y-0 right-0 z-10 w-1/2"
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.currentTarget.setPointerCapture(event.pointerId);
+              holdKey("ArrowRight", true);
+              holdKey("ArrowLeft", false);
+            }}
+            onPointerUp={() => holdKey("ArrowRight", false)}
+            onPointerCancel={() => holdKey("ArrowRight", false)}
+          />
+          <div className="absolute inset-x-0 bottom-1 z-30 flex items-end justify-between gap-1 px-1 pb-[max(4px,env(safe-area-inset-bottom))]">
+            <div className="flex flex-col items-center gap-2">
+              <button
+                type="button"
+                aria-label="터보"
+                className="size-16 overflow-hidden rounded-full border-4 border-[#111] bg-[#ff9a1a]"
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  sim.wantTurbo = true;
+                  playTurbo();
+                }}
+              >
+                <img src={pub("/sprites/turbo.png")} alt="" className="size-full object-cover" />
+              </button>
+              <LaneButton label="왼쪽" code="ArrowLeft">
+                <Chevron dir="left" />
+              </LaneButton>
+            </div>
+            <div className="pointer-events-auto mb-7 flex min-w-0 flex-1 items-center gap-1">
+              <p
+                className="shrink-0 font-display text-[20px] leading-none text-white"
+                style={{ WebkitTextStroke: "3px #14181d", paintOrder: "stroke fill" }}
+              >
+                {kmLabel}
+              </p>
+              <div className="flex h-3 min-w-0 flex-1 gap-px overflow-hidden border border-[#111] bg-[#111]">
+                {Array.from({ length: segments }, (_, index) => {
+                  const on = index < filled;
+                  const t = index / (segments - 1);
+                  const color = t < 0.35 ? "#ff5a1f" : t < 0.62 ? "#ffe14a" : "#7dff3a";
+                  return <div key={index} className="h-full flex-1" style={{ background: on ? color : "#2a2a2a" }} />;
+                })}
+              </div>
+            </div>
+            <div className="flex flex-col items-center gap-2">
+              <button
+                type="button"
+                aria-label="점프"
+                className="size-16"
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  holdKey("Space", true);
+                  playJump();
+                }}
+                onPointerUp={() => holdKey("Space", false)}
+                onPointerCancel={() => holdKey("Space", false)}
+              >
+                <JumpBadge />
+              </button>
+              <LaneButton label="오른쪽" code="ArrowRight">
+                <Chevron dir="right" />
+              </LaneButton>
+            </div>
+          </div>
+        </>
+      ) : null}
+
+      {settingsOn ? (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/45 p-5">
+          <div className="w-full max-w-sm rounded-2xl border-4 border-[#111] bg-[#fff8ea] p-4 text-[#1a1c1f]">
+            <p className="font-display text-3xl text-[#e10600]">설정</p>
+            <label className="mt-3 flex items-center justify-between text-sm font-bold">
+              배경음악
+              <input
+                type="checkbox"
+                checked={settings.bgm}
+                onChange={(event) => {
+                  const next = { ...settings, bgm: event.target.checked };
+                  setSettings(next);
+                  updateSettings(next);
+                  unlockAudio();
+                }}
+              />
+            </label>
+            <label className="mt-2 block text-sm font-bold">
+              음악 크기 {Math.round(settings.bgmVol * 100)}
+              <input
+                className="mt-1 w-full"
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(settings.bgmVol * 100)}
+                onChange={(event) => {
+                  const next = { ...settings, bgmVol: Number(event.target.value) / 100 };
+                  setSettings(next);
+                  updateSettings(next);
+                }}
+              />
+            </label>
+            <label className="mt-3 flex items-center justify-between text-sm font-bold">
+              효과음
+              <input
+                type="checkbox"
+                checked={settings.sfx}
+                onChange={(event) => {
+                  const next = { ...settings, sfx: event.target.checked };
+                  setSettings(next);
+                  updateSettings(next);
+                  unlockAudio();
+                }}
+              />
+            </label>
+            <label className="mt-2 block text-sm font-bold">
+              효과음 크기 {Math.round(settings.sfxVol * 100)}
+              <input
+                className="mt-1 w-full"
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(settings.sfxVol * 100)}
+                onChange={(event) => {
+                  const next = { ...settings, sfxVol: Number(event.target.value) / 100 };
+                  setSettings(next);
+                  updateSettings(next);
+                }}
+              />
+            </label>
             <button
               type="button"
-              aria-label="점프"
-              className="size-28"
-              onPointerDown={(event) => {
-                event.preventDefault();
-                event.currentTarget.setPointerCapture(event.pointerId);
-                holdKey("Space", true);
-              }}
-              onPointerUp={() => holdKey("Space", false)}
-              onPointerCancel={() => holdKey("Space", false)}
+              className="mt-4 w-full rounded-full border-4 border-[#111] bg-[#ffd000] py-2 font-display text-2xl"
+              onClick={() => setSettingsOn(false)}
             >
-              <JumpBadge />
+              닫기
             </button>
-            <LaneButton label="오른쪽" code="ArrowRight">
-              <Chevron dir="right" />
-            </LaneButton>
           </div>
         </div>
       ) : null}
-
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col items-center pb-[max(6px,env(safe-area-inset-bottom))]">
-        <p
-          className="font-display text-[26px] leading-none text-white"
-          style={{ WebkitTextStroke: "3px #14181d", paintOrder: "stroke fill" }}
-        >
-          {kmLabel}
-        </p>
-        <div className="mt-0.5 flex items-center gap-1">
-          <span className="text-[9px] font-bold leading-tight text-white/90">
-            Pow
-            <br />
-            Eco
-          </span>
-          <GasCan />
-          <div className="flex h-3 w-[min(34vw,168px)] gap-px overflow-hidden border border-[#111] bg-[#111]">
-            {Array.from({ length: segments }, (_, index) => {
-              const on = index < filled;
-              const t = index / (segments - 1);
-              const color = t < 0.35 ? "#ff5a1f" : t < 0.62 ? "#ffe14a" : "#7dff3a";
-              return <div key={index} className="h-full flex-1" style={{ background: on ? color : "#2a2a2a" }} />;
-            })}
-          </div>
-          <span className="w-6 text-center text-[10px] font-bold text-white" style={{ textShadow: "0 1px 0 #111" }}>
-            {Math.round(hud.speed)}
-          </span>
-        </div>
-      </div>
-
       {pausedOn && hud.phase === "play" ? (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/35">
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/35">
           <button
             type="button"
             className="rounded-full border-4 border-[#111] bg-[#ffd000] px-8 py-3 font-display text-3xl text-[#111]"
@@ -207,7 +322,7 @@ function Home() {
       {hud.phase !== "play" ? (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#16324f]/55 p-5">
           <div className="w-full max-w-sm rounded-2xl border-4 border-[#111] bg-[#fff8ea] p-5 text-center text-[#1a1c1f]">
-            <p className="font-display text-5xl leading-none text-[#e10600]">잉크 질주</p>
+            <p className="font-display text-4xl leading-none text-[#e10600]">박서준 차차차</p>
             <p className="mt-2 text-sm leading-relaxed">
               {hud.phase === "over"
                 ? "연료가 바닥났다."
@@ -272,16 +387,6 @@ function Face() {
       <circle cx="11" cy="15" r="2" fill="#111" />
       <circle cx="21" cy="15" r="2" fill="#111" />
       <path d="M11 21c1.5 2 8.5 2 10 0" fill="none" stroke="#111" strokeWidth="2" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function GasCan() {
-  return (
-    <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
-      <rect x="7" y="8" width="14" height="18" rx="2" fill="#ff3b30" stroke="#111" strokeWidth="2" />
-      <path d="M21 12h4l2 3v7h-6" fill="none" stroke="#111" strokeWidth="2" />
-      <rect x="10" y="5" width="6" height="4" fill="#ffd000" stroke="#111" strokeWidth="1.5" />
     </svg>
   );
 }
