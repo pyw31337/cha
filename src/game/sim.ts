@@ -151,7 +151,7 @@ export class Sim {
       return;
     }
 
-    const cruise = Math.min(40, 20 + this.distance * 0.006);
+    const cruise = Math.min(58, 34 + this.distance * 0.01);
     this.slip = this.detectSlip();
     let target = cruise;
     if (this.rush > 0) target *= 1.28;

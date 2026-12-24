@@ -2,18 +2,13 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { LANE_W, sim } from "@/game/sim";
-import { CAR_COLORS, gradientMap, inkShell, toon } from "@/game/theme3d";
+import { pub } from "@/game/publicUrl";
+import { inkShell, toon } from "@/game/theme3d";
 
 const glow = new THREE.MeshBasicMaterial({
   color: "#f4fbff",
   transparent: true,
   opacity: 0.82,
-  depthWrite: false,
-});
-const slipMat = new THREE.MeshBasicMaterial({
-  color: "#7ee7ff",
-  transparent: true,
-  opacity: 0.45,
   depthWrite: false,
 });
 
@@ -114,23 +109,220 @@ function ChonkCar({
   );
 }
 
+const HERO_URLS = [
+  pub("/sprites/hero-r2.png"),
+  pub("/sprites/hero-r1.png"),
+  pub("/sprites/hero.png"),
+  pub("/sprites/hero-l1.png"),
+  pub("/sprites/hero-l2.png"),
+  pub("/sprites/hero-air.png"),
+];
+const TRAFFIC_URLS = [
+  pub("/sprites/car-blue.png"),
+  pub("/sprites/car-red.png"),
+  pub("/sprites/car-orange.png"),
+  pub("/sprites/car-white.png"),
+];
+const BOOST_FX = [pub("/sprites/fx-boost-1.png"), pub("/sprites/fx-boost-2.png"), pub("/sprites/fx-boost-3.png")];
+const SLIP_FX = [pub("/sprites/fx-slip-1.png"), pub("/sprites/fx-slip-2.png"), pub("/sprites/fx-slip-3.png")];
+const HIT_FX = [pub("/sprites/fx-hit-1.png"), pub("/sprites/fx-hit-2.png"), pub("/sprites/fx-hit-3.png")];
+const DUST_FX = [pub("/sprites/fx-dust-1.png"), pub("/sprites/fx-dust-2.png"), pub("/sprites/fx-dust-3.png")];
+
+function spriteMaterial(url: string) {
+  const map = new THREE.TextureLoader().load(url);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshBasicMaterial({
+    map,
+    transparent: true,
+    depthWrite: false,
+    alphaTest: 0.28,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}
+
+const standAt = new THREE.Vector3();
+
+function standOnRoad(object: THREE.Object3D, camera: THREE.Camera, roll = 0) {
+  object.getWorldPosition(standAt);
+  const dx = camera.position.x - standAt.x;
+  const dz = camera.position.z - standAt.z;
+  object.rotation.set(0, Math.atan2(dx, dz), roll);
+}
+
+const trafficMats = TRAFFIC_URLS.map(spriteMaterial);
+const propMats = {
+  truck: spriteMaterial(pub("/sprites/truck.png")),
+  barrier: spriteMaterial(pub("/sprites/barrier.png")),
+  fuel: spriteMaterial(pub("/sprites/fuel.png")),
+  coin: spriteMaterial(pub("/sprites/coin.png")),
+  box: spriteMaterial(pub("/sprites/box.png")),
+};
+
+function paintFrames(mats: THREE.MeshBasicMaterial[], frame: number, loop: boolean) {
+  const count = mats.length;
+  const wrapped = loop ? ((frame % count) + count) % count : Math.min(frame, count);
+  if (!loop && frame >= count) {
+    mats.forEach((mat) => {
+      mat.opacity = 0;
+    });
+    return false;
+  }
+  const i0 = Math.floor(wrapped);
+  const frac = wrapped - i0;
+  const i1 = loop ? (i0 + 1) % count : Math.min(count - 1, i0 + 1);
+  mats.forEach((mat, index) => {
+    let opacity = 0;
+    if (index === i0) opacity += 1 - frac;
+    if (index === i1) opacity += frac;
+    mat.opacity = opacity;
+  });
+  return true;
+}
+
+function FxLoop({
+  urls,
+  active,
+  fps,
+  size,
+  position = [0, 0, 0],
+}: {
+  urls: string[];
+  active: () => boolean;
+  fps: number;
+  size: [number, number];
+  position?: [number, number, number];
+}) {
+  const mats = useMemo(() => urls.map(spriteMaterial), [urls]);
+  const clock = useRef(0);
+  useFrame((_, delta) => {
+    if (!active()) {
+      mats.forEach((mat) => {
+        mat.opacity = 0;
+      });
+      return;
+    }
+    clock.current += Math.min(delta, 0.05) * fps;
+    paintFrames(mats, clock.current, true);
+  });
+  return (
+    <group position={position}>
+      {mats.map((mat, index) => (
+        <mesh key={urls[index]} material={mat} renderOrder={1}>
+          <planeGeometry args={size} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function FxBurst({
+  urls,
+  pulse,
+  fps,
+  size,
+}: {
+  urls: string[];
+  pulse: { current: number };
+  fps: number;
+  size: [number, number];
+}) {
+  const mats = useMemo(() => urls.map(spriteMaterial), [urls]);
+  const seen = useRef(pulse.current);
+  const clock = useRef(0);
+  const playing = useRef(false);
+  useFrame((_, delta) => {
+    if (pulse.current !== seen.current) {
+      seen.current = pulse.current;
+      clock.current = 0;
+      playing.current = true;
+    }
+    if (!playing.current) {
+      mats.forEach((mat) => {
+        mat.opacity = 0;
+      });
+      return;
+    }
+    clock.current += Math.min(delta, 0.05) * fps;
+    playing.current = paintFrames(mats, clock.current, false);
+  });
+  return (
+    <group>
+      {mats.map((mat, index) => (
+        <mesh key={urls[index]} material={mat} renderOrder={4}>
+          <planeGeometry args={size} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
 function Player() {
+  const root = useRef<THREE.Group>(null);
+  const face = useRef<THREE.Group>(null);
+  const shadow = useRef<THREE.Mesh>(null);
+  const mats = useMemo(() => HERO_URLS.map(spriteMaterial), []);
+  const hitPulse = useRef(0);
+  const dustPulse = useRef(0);
+  const prevShake = useRef(0);
+  const wasAir = useRef(false);
+  useFrame(() => {
+    const body = root.current;
+    const card = face.current;
+    if (!body || !card) return;
+    body.position.set(sim.x, sim.y, 0);
+    card.rotation.set(0, 0, 0);
+    mats.forEach((mat, index) => {
+      mat.opacity = index === 2 ? 1 : 0;
+    });
+    if (sim.shake > prevShake.current + 0.12) hitPulse.current += 1;
+    prevShake.current = sim.shake;
+    const airborne = sim.y > 0.3;
+    if (wasAir.current && !airborne) dustPulse.current += 1;
+    wasAir.current = airborne;
+    const shade = shadow.current;
+    if (shade) {
+      shade.position.x = sim.x;
+      const material = shade.material as THREE.MeshBasicMaterial;
+      material.opacity = THREE.MathUtils.clamp(0.34 - sim.y * 0.12, 0.12, 0.34);
+      shade.scale.setScalar(THREE.MathUtils.clamp(1 - sim.y * 0.18, 0.55, 1));
+    }
+  });
+  return (
+    <>
+      <mesh ref={shadow} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0.15]}>
+        <circleGeometry args={[0.85, 20]} />
+        <meshBasicMaterial color="#0c1014" transparent opacity={0.32} depthWrite={false} />
+      </mesh>
+      <group ref={root}>
+        <group ref={face} position={[0, 1.2, 0]}>
+          <FxLoop urls={BOOST_FX} active={() => sim.boost > 0} fps={10} size={[3.5, 3.5]} position={[0, 0.05, -0.05]} />
+          <FxLoop urls={SLIP_FX} active={() => sim.slip || sim.rush > 0} fps={14} size={[1.55, 2.5]} position={[0, -0.25, -0.35]} />
+          <FxBurst urls={HIT_FX} pulse={hitPulse} fps={12} size={[2.8, 2.8]} />
+          {mats.map((mat, index) => (
+            <mesh key={HERO_URLS[index]} material={mat} renderOrder={2}>
+              <planeGeometry args={[2.55, 2.55]} />
+            </mesh>
+          ))}
+        </group>
+      </group>
+      <Dust pulse={dustPulse} />
+    </>
+  );
+}
+
+function Dust({ pulse }: { pulse: { current: number } }) {
   const ref = useRef<THREE.Group>(null);
-  const slip = useRef<THREE.Mesh>(null);
+  const camera = useThree((state) => state.camera);
   useFrame(() => {
     const group = ref.current;
     if (!group) return;
-    group.position.set(sim.x, sim.y, 0);
-    group.rotation.set(sim.y > 0.2 ? -0.35 : 0, Math.PI + sim.visualYaw, sim.steer * 0.38);
-    group.scale.setScalar(1.25);
-    if (slip.current) slip.current.visible = sim.slip && sim.status === "play";
+    group.position.set(sim.x, 0.55, 0.15);
+    standOnRoad(group, camera);
   });
   return (
     <group ref={ref}>
-      <ChonkCar body="#ffd000" cabin="#16324f" hero />
-      <mesh ref={slip} position={[0, 0.7, 1.7]} rotation={[Math.PI / 2, 0, 0]} visible={false} material={slipMat}>
-        <coneGeometry args={[0.85, 2.6, 10]} />
-      </mesh>
+      <FxBurst urls={DUST_FX} pulse={pulse} fps={11} size={[2.4, 1.5]} />
     </group>
   );
 }
@@ -162,12 +354,13 @@ function Vortex() {
 
 function Actor({ index }: { index: number }) {
   const root = useRef<THREE.Group>(null);
-  const cars = useRef<(THREE.Group | null)[]>([]);
-  const truck = useRef<THREE.Group>(null);
-  const barrier = useRef<THREE.Group>(null);
-  const fuel = useRef<THREE.Group>(null);
-  const coin = useRef<THREE.Group>(null);
-  const box = useRef<THREE.Group>(null);
+  const face = useRef<THREE.Group>(null);
+  const cars = useRef<(THREE.Mesh | null)[]>([]);
+  const truck = useRef<THREE.Mesh>(null);
+  const barrier = useRef<THREE.Mesh>(null);
+  const fuel = useRef<THREE.Mesh>(null);
+  const coin = useRef<THREE.Mesh>(null);
+  const box = useRef<THREE.Mesh>(null);
   const stripe = useRef<THREE.Group>(null);
   const oil = useRef<THREE.Group>(null);
 
@@ -178,10 +371,15 @@ function Actor({ index }: { index: number }) {
     group.visible = actor.alive && actor.z < 8 && actor.z > -90;
     if (!group.visible) return;
     group.position.set(actor.lane * LANE_W, 0, actor.z);
-    const spin = actor.kind === "coin" || actor.kind === "box";
-    group.rotation.y = spin ? sim.scroll * 0.5 : Math.PI;
+    group.rotation.y = 0;
+    if (coin.current) coin.current.rotation.z = actor.kind === "coin" ? sim.scroll * 0.7 : 0;
+    if (box.current) box.current.rotation.z = actor.kind === "box" ? sim.scroll * 0.45 : 0;
+    if (face.current) {
+      face.current.visible = actor.kind !== "stripe" && actor.kind !== "oil";
+      face.current.rotation.set(0, 0, 0);
+    }
     cars.current.forEach((node, color) => {
-      if (node) node.visible = actor.kind === "car" && actor.color === color;
+      if (node) node.visible = actor.kind === "car" && actor.color % trafficMats.length === color;
     });
     if (truck.current) truck.current.visible = actor.kind === "truck";
     if (barrier.current) barrier.current.visible = actor.kind === "barrier";
@@ -194,41 +392,35 @@ function Actor({ index }: { index: number }) {
 
   return (
     <group ref={root} visible={false}>
-      {CAR_COLORS.map((color, colorIndex) => (
-        <group
-          key={color}
-          ref={(node) => {
-            cars.current[colorIndex] = node;
-          }}
-          visible={false}
-        >
-          <ChonkCar body={color} cabin="#1a2740" />
-        </group>
-      ))}
-      <group ref={truck} visible={false}>
-        <ChonkCar body="#2c333a" cabin="#d7dee6" truck />
-      </group>
-      <group ref={barrier} visible={false}>
-        <Block args={[1.7, 0.7, 0.42]} position={[0, 0.42, 0]} color="#ff7a18" />
-        <Block args={[1.4, 0.12, 0.46]} position={[0, 0.55, 0]} color="#1b1e22" shell={false} />
-      </group>
-      <group ref={fuel} visible={false}>
-        <mesh position={[0, 0.48, 0]} material={toon("#ff3b30")}>
-          <boxGeometry args={[0.46, 0.55, 0.34]} />
+      <group ref={face} position={[0, 1.12, 0]}>
+        {trafficMats.map((mat, colorIndex) => (
+          <mesh
+            key={TRAFFIC_URLS[colorIndex]}
+            ref={(node) => {
+              cars.current[colorIndex] = node;
+            }}
+            material={mat}
+            visible={false}
+            renderOrder={2}
+          >
+            <planeGeometry args={[2.3, 2.3]} />
+          </mesh>
+        ))}
+        <mesh ref={truck} material={propMats.truck} visible={false} position={[0, 0.18, 0]} renderOrder={2}>
+          <planeGeometry args={[2.25, 2.45]} />
         </mesh>
-        <mesh position={[0, 0.48, 0]} scale={1.08} material={inkShell}>
-          <boxGeometry args={[0.46, 0.55, 0.34]} />
+        <mesh ref={barrier} material={propMats.barrier} visible={false} renderOrder={2}>
+          <planeGeometry args={[1.7, 1.35]} />
         </mesh>
-        <Block args={[0.16, 0.12, 0.16]} position={[0, 0.84, 0]} color="#1b1e22" shell={false} />
-      </group>
-      <group ref={coin} visible={false}>
-        <mesh position={[0, 0.85, 0]} material={toon("#ffd000")}>
-          <cylinderGeometry args={[0.28, 0.28, 0.08, 12]} />
+        <mesh ref={fuel} material={propMats.fuel} visible={false} renderOrder={2}>
+          <planeGeometry args={[0.85, 0.85]} />
         </mesh>
-      </group>
-      <group ref={box} visible={false}>
-        <Block args={[0.62, 0.62, 0.62]} position={[0, 0.7, 0]} color="#ffe14a" />
-        <Block args={[0.18, 0.18, 0.66]} position={[0, 0.7, 0]} color="#ff3b30" shell={false} />
+        <mesh ref={coin} material={propMats.coin} visible={false} renderOrder={2}>
+          <planeGeometry args={[0.7, 0.7]} />
+        </mesh>
+        <mesh ref={box} material={propMats.box} visible={false} renderOrder={2}>
+          <planeGeometry args={[0.82, 0.82]} />
+        </mesh>
       </group>
       <group ref={stripe} visible={false}>
         <Block args={[1.5, 0.04, 0.28]} position={[0, 0.05, 0.7]} color="#ffe14a" shell={false} />
@@ -245,28 +437,47 @@ function Actor({ index }: { index: number }) {
 }
 
 function Road() {
+  const map = useMemo(() => {
+    const tex = new THREE.TextureLoader().load(pub("/sprites/asphalt.jpg"));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 28);
+    return tex;
+  }, []);
+  useFrame(() => {
+    map.offset.y = -sim.scroll * 0.18;
+  });
+  const roadW = LANE_W * 5 + 1.8;
   return (
     <group>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[18, -0.08, -70]} material={toon("#1f8fd6")}>
-        <planeGeometry args={[42, 220]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[22, -0.12, -180]}>
+        <planeGeometry args={[80, 520]} />
+        <meshBasicMaterial color="#2f9fe0" />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-16, -0.02, -70]} material={toon("#3cab4a")}>
-        <planeGeometry args={[22, 220]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-20, -0.06, -180]}>
+        <planeGeometry args={[36, 520]} />
+        <meshBasicMaterial color="#67b85a" />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -60]} material={toon("#3a424c")}>
-        <planeGeometry args={[LANE_W * 5 + 1.6, 200]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, -160]}>
+        <planeGeometry args={[roadW, 480]} />
+        <meshBasicMaterial map={map} />
       </mesh>
-      <mesh position={[-(LANE_W * 2.5 + 0.55), 0.35, -50]} material={toon("#d5dbe2")}>
-        <boxGeometry args={[0.18, 0.7, 160]} />
+      <mesh position={[-(roadW / 2 + 0.15), 0.28, -140]}>
+        <boxGeometry args={[0.22, 0.42, 420]} />
+        <meshBasicMaterial color="#e7eef2" />
       </mesh>
-      <mesh position={[LANE_W * 2.5 + 0.55, 0.35, -50]} material={toon("#d5dbe2")}>
-        <boxGeometry args={[0.18, 0.7, 160]} />
+      <mesh position={[roadW / 2 + 0.15, 0.28, -140]}>
+        <boxGeometry args={[0.22, 0.42, 420]} />
+        <meshBasicMaterial color="#e7eef2" />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-(LANE_W * 2.5 - 0.15), 0.03, -60]} material={toon("#ffe14a")}>
-        <planeGeometry args={[0.12, 190]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-(LANE_W * 2.5 - 0.08), 0.03, -160]}>
+        <planeGeometry args={[0.1, 460]} />
+        <meshBasicMaterial color="#ffe14a" />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[LANE_W * 2.5 - 0.15, 0.03, -60]} material={toon("#ffe14a")}>
-        <planeGeometry args={[0.12, 190]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[LANE_W * 2.5 - 0.08, 0.03, -160]}>
+        <planeGeometry args={[0.1, 460]} />
+        <meshBasicMaterial color="#ffe14a" />
       </mesh>
     </group>
   );
@@ -276,18 +487,18 @@ function Dashes() {
   const ref = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
   const lines = 4;
-  const rows = 36;
+  const rows = 52;
   const count = lines * rows;
   useFrame(() => {
     const mesh = ref.current;
     if (!mesh) return;
-    const period = 5.2;
+    const period = 3.4;
     const shift = sim.scroll % period;
     for (let i = 0; i < count; i++) {
       const line = i % lines;
       const row = Math.floor(i / lines);
-      const z = 10 - row * period - shift;
-      dummy.position.set((line - 1.5) * LANE_W, 0.04, z);
+      const z = -row * period + shift;
+      dummy.position.set((line - 1.5) * LANE_W, 0.045, z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
@@ -297,45 +508,89 @@ function Dashes() {
   });
   return (
     <instancedMesh ref={ref} args={[undefined, undefined, count]}>
-      <boxGeometry args={[0.16, 0.03, 1.7]} />
+      <boxGeometry args={[0.2, 0.04, 2.4]} />
       <meshBasicMaterial color="#f4f7fb" />
     </instancedMesh>
   );
 }
 
-function Coast() {
-  const trees = useRef<THREE.InstancedMesh>(null);
-  const hills = useRef<THREE.InstancedMesh>(null);
+function SpeedStreaks() {
+  const ref = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
-  const count = 26;
+  const count = 40;
   useFrame(() => {
-    const period = 14;
+    const mesh = ref.current;
+    if (!mesh) return;
+    const period = 6.5;
     const shift = sim.scroll % period;
     for (let i = 0; i < count; i++) {
-      const z = 12 - (i % 13) * period - shift;
-      const side = i < 13 ? -1 : 1;
-      const x = side < 0 ? -10.5 - (i % 3) * 1.4 : 11 + (i % 4) * 2.2;
-      dummy.position.set(x, side < 0 ? 1.3 : 0.35, z);
+      const side = i % 2 === 0 ? -1 : 1;
+      const row = Math.floor(i / 2);
+      dummy.position.set(side * (LANE_W * 2.35), 0.05, -row * period + shift);
       dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, side < 0 ? 1.4 + (i % 3) * 0.35 : 0.4, 1);
+      dummy.scale.set(1, 1, 1 + sim.speed * 0.03);
       dummy.updateMatrix();
-      if (side < 0) trees.current?.setMatrixAt(i % 13, dummy.matrix);
-      else hills.current?.setMatrixAt(i % 13, dummy.matrix);
+      mesh.setMatrixAt(i, dummy.matrix);
     }
-    if (trees.current) trees.current.instanceMatrix.needsUpdate = true;
-    if (hills.current) hills.current.instanceMatrix.needsUpdate = true;
+    mesh.instanceMatrix.needsUpdate = true;
   });
   return (
-    <group>
-      <instancedMesh ref={trees} args={[undefined, undefined, 13]}>
-        <coneGeometry args={[0.9, 2.4, 6]} />
-        <meshToonMaterial color="#1f8a32" gradientMap={gradientMap} />
-      </instancedMesh>
-      <instancedMesh ref={hills} args={[undefined, undefined, 13]}>
-        <sphereGeometry args={[1.4, 8, 6]} />
-        <meshToonMaterial color="#8fd0ea" gradientMap={gradientMap} />
-      </instancedMesh>
+    <instancedMesh ref={ref} args={[undefined, undefined, count]}>
+      <boxGeometry args={[0.07, 0.02, 3.2]} />
+      <meshBasicMaterial color="#ffffff" transparent opacity={0.9} />
+    </instancedMesh>
+  );
+}
+
+function Ribbon({
+  url,
+  count,
+  spacing,
+  x,
+  y,
+  size,
+  z0 = 18,
+}: {
+  url: string;
+  count: number;
+  spacing: number;
+  x: number;
+  y: number;
+  size: [number, number];
+  z0?: number;
+}) {
+  const mat = useMemo(() => spriteMaterial(url), [url]);
+  const ref = useRef<THREE.Group>(null);
+  const camera = useThree((state) => state.camera);
+  useFrame(() => {
+    const group = ref.current;
+    if (!group) return;
+    const shift = sim.scroll % spacing;
+    group.children.forEach((child, index) => {
+      const side = index % 2 === 0 ? 0 : 0.8;
+      child.position.set(x + (index % 3) * side * Math.sign(x || 1), y, z0 - index * spacing + shift);
+      standOnRoad(child, camera);
+    });
+  });
+  return (
+    <group ref={ref}>
+      {Array.from({ length: count }, (_, index) => (
+        <mesh key={index} material={mat} renderOrder={1}>
+          <planeGeometry args={size} />
+        </mesh>
+      ))}
     </group>
+  );
+}
+
+function Coast() {
+  return (
+    <>
+      <Ribbon url={pub("/sprites/palm.png")} count={9} spacing={18} x={8.8} y={2.05} size={[3.4, 4.3]} />
+      <Ribbon url={pub("/sprites/shop.png")} count={6} spacing={28} x={-10.4} y={2.05} size={[4.4, 4.4]} />
+      <Ribbon url={pub("/sprites/hotel.png")} count={5} spacing={34} x={-14.8} y={3.3} size={[3.6, 6.6]} z0={6} />
+      <Ribbon url={pub("/sprites/lamp.png")} count={10} spacing={14} x={-7.2} y={1.75} size={[0.95, 3.5]} z0={10} />
+    </>
   );
 }
 
@@ -372,7 +627,7 @@ function Sky() {
   const { scene } = useThree();
   useLayoutEffect(() => {
     scene.background = new THREE.Color("#79c8f5");
-    scene.fog = new THREE.Fog("#c5e9fb", 40, 150);
+    scene.fog = new THREE.Fog("#9ed6f6", 48, 175);
     return () => {
       scene.background = null;
       scene.fog = null;
@@ -387,16 +642,17 @@ function Rig() {
   const look = useMemo(() => new THREE.Vector3(), []);
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    desired.set(sim.x * 0.18, 11.2, 16.6);
+    desired.set(sim.x, 4.15, 6.6);
     if (sim.shake > 0) {
-      desired.x += (Math.random() - 0.5) * sim.shake * 0.45;
-      desired.y += (Math.random() - 0.5) * sim.shake * 0.2;
+      desired.x += (Math.random() - 0.5) * sim.shake * 0.28;
+      desired.y += (Math.random() - 0.5) * sim.shake * 0.12;
     }
     camera.position.lerp(desired, 1 - Math.exp(-6 * dt));
-    look.set(sim.x * 0.04, 0.35, -26);
+    look.set(sim.x, 0.4, -14);
     camera.lookAt(look);
     if (camera instanceof THREE.PerspectiveCamera) {
-      const target = sim.boost > 0 || sim.rush > 0 ? 58 : 50;
+      const kick = sim.boost > 0 || sim.rush > 0 ? 8 : 0;
+      const target = 46 + Math.min(sim.speed, 58) * 0.22 + kick;
       camera.fov += (target - camera.fov) * (1 - Math.exp(-3 * dt));
       camera.updateProjectionMatrix();
     }
@@ -412,9 +668,9 @@ function Scene() {
       <Sky />
       <Road />
       <Dashes />
+      <SpeedStreaks />
       <Coast />
       <Player />
-      <Vortex />
       {sim.actors.map((_, index) => (
         <Actor key={index} index={index} />
       ))}
@@ -428,7 +684,7 @@ export function RaceCanvas() {
   return (
     <Canvas
       dpr={[1, 1.5]}
-      camera={{ position: [0, 11.2, 16.6], fov: 48, near: 0.1, far: 220 }}
+      camera={{ position: [0, 4.15, 6.6], fov: 46, near: 0.1, far: 280 }}
       gl={{ antialias: true, powerPreference: "high-performance" }}
     >
       <Scene />
