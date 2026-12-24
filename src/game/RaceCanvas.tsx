@@ -298,7 +298,7 @@ function Player() {
           <FxLoop urls={SLIP_FX} active={() => sim.slip} fps={14} size={[1.15, 1.8]} position={[0, -0.85, 1.05]} />
           <FxBurst urls={HIT_FX} pulse={hitPulse} fps={12} size={[2.1, 2.1]} />
           <mesh material={mat} renderOrder={2}>
-            <planeGeometry args={[2.55, 2.55]} />
+            <planeGeometry args={[3.05, 3.05]} />
           </mesh>
         </group>
       </group>
@@ -560,9 +560,8 @@ function Ribbon({
       child.visible = far > -6 && far < 48;
       if (!child.visible) return;
       child.position.set(x, y, z);
-      child.rotation.y = Math.atan2(camera.position.x - x, camera.position.z - z);
-      const frame = Math.round(depthFrame(z, camera.position.z, urls.length));
-      const map = getTexture(urls[frame]);
+      child.rotation.y = x < 0 ? Math.PI / 2 : -Math.PI / 2;
+      const map = getTexture(urls[1] ?? urls[0]);
       const mat = mats[index];
       if (mat.map !== map) mat.map = map;
     });
@@ -638,19 +637,19 @@ function Rig() {
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     const pace = THREE.MathUtils.smoothstep(sim.speed, 22, 56);
-    const height = THREE.MathUtils.lerp(4.15, 9.4, pace);
-    const back = THREE.MathUtils.lerp(5.6, 14.8, pace);
+    const height = THREE.MathUtils.lerp(7.6, 11.2, pace);
+    const back = THREE.MathUtils.lerp(10.6, 16.4, pace);
     desired.set(sim.x, height, back);
     if (sim.shake > 0) {
       desired.x += (Math.random() - 0.5) * sim.shake * 0.28;
       desired.y += (Math.random() - 0.5) * sim.shake * 0.12;
     }
     camera.position.lerp(desired, 1 - Math.exp(-6 * dt));
-    look.set(sim.x, 0.45, THREE.MathUtils.lerp(-8, -26, pace));
+    look.set(sim.x, 0.2, THREE.MathUtils.lerp(-20, -34, pace));
     camera.lookAt(look);
     if (camera instanceof THREE.PerspectiveCamera) {
       const kick = sim.boost > 0 || sim.rush > 0 ? 3 : 0;
-      const target = THREE.MathUtils.lerp(40, 54, pace) + kick;
+      const target = THREE.MathUtils.lerp(48, 56, pace) + kick;
       if (Math.abs(target - camera.fov) > 0.2) {
         camera.fov += (target - camera.fov) * (1 - Math.exp(-3 * dt));
         camera.updateProjectionMatrix();
@@ -683,7 +682,7 @@ export function RaceCanvas() {
   return (
     <Canvas
       dpr={[1, 1.15]}
-      camera={{ position: [0, 4.15, 5.6], fov: 40, near: 0.1, far: 220 }}
+      camera={{ position: [0, 7.6, 10.6], fov: 48, near: 0.1, far: 240 }}
       gl={{ antialias: false, powerPreference: "high-performance", stencil: false }}
     >
       <Scene />

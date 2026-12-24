@@ -400,17 +400,16 @@ export class Sim {
 
   private seedRoad() {
     const pack: { kind: ActorKind; lane: number; z: number; color?: number }[] = [
-      { kind: "car", lane: 0, z: -16, color: 0 },
-      { kind: "car", lane: 2, z: -20, color: 1 },
-      { kind: "truck", lane: -2, z: -26 },
-      { kind: "coin", lane: 1, z: -14 },
-      { kind: "stripe", lane: -1, z: -18 },
-      { kind: "car", lane: 1, z: -34, color: 2 },
-      { kind: "fuel", lane: -1, z: -30 },
-      { kind: "box", lane: 2, z: -38 },
-      { kind: "car", lane: -1, z: -46, color: 3 },
-      { kind: "truck", lane: 0, z: -54 },
-      { kind: "car", lane: 2, z: -58, color: 4 },
+      { kind: "coin", lane: 0, z: -18 },
+      { kind: "car", lane: -2, z: -24, color: 0 },
+      { kind: "car", lane: 2, z: -30, color: 1 },
+      { kind: "stripe", lane: 0, z: -34 },
+      { kind: "truck", lane: -1, z: -42 },
+      { kind: "fuel", lane: 1, z: -40 },
+      { kind: "car", lane: 1, z: -52, color: 2 },
+      { kind: "box", lane: -2, z: -56 },
+      { kind: "car", lane: -1, z: -64, color: 3 },
+      { kind: "truck", lane: 2, z: -72 },
     ];
     for (const item of pack) this.placeAt(item.kind, item.lane, item.z, item.color ?? 0);
   }
