@@ -122,8 +122,14 @@ const TRAFFIC_URLS = [
   pub("/sprites/car-red.png"),
   pub("/sprites/car-orange.png"),
 ];
-const BOOST_FX = [pub("/sprites/fx-boost-1.png"), pub("/sprites/fx-boost-2.png"), pub("/sprites/fx-boost-3.png")];
+const FLIP_URLS = [
+  pub("/sprites/flip-1.png"),
+  pub("/sprites/flip-2.png"),
+  pub("/sprites/flip-3.png"),
+  pub("/sprites/flip-4.png"),
+];
 const SLIP_FX = [pub("/sprites/fx-slip-1.png"), pub("/sprites/fx-slip-2.png"), pub("/sprites/fx-slip-3.png")];
+const BOOST_FX = [pub("/sprites/fx-boost-1.png"), pub("/sprites/fx-boost-2.png"), pub("/sprites/fx-boost-3.png")];
 const HIT_FX = [pub("/sprites/fx-hit-1.png"), pub("/sprites/fx-hit-2.png"), pub("/sprites/fx-hit-3.png")];
 const DUST_FX = [pub("/sprites/fx-dust-1.png"), pub("/sprites/fx-dust-2.png"), pub("/sprites/fx-dust-3.png")];
 
@@ -260,7 +266,24 @@ function Player() {
   const root = useRef<THREE.Group>(null);
   const face = useRef<THREE.Group>(null);
   const shadow = useRef<THREE.Mesh>(null);
-  const mats = useMemo(() => HERO_URLS.map(spriteMaterial), []);
+  const mats = useMemo(
+    () =>
+      HERO_URLS.map((url, index) => {
+        const mat = spriteMaterial(url);
+        mat.opacity = index === 2 ? 1 : 0;
+        return mat;
+      }),
+    [],
+  );
+  const flips = useMemo(
+    () =>
+      FLIP_URLS.map((url) => {
+        const mat = spriteMaterial(url);
+        mat.opacity = 0;
+        return mat;
+      }),
+    [],
+  );
   const hitPulse = useRef(0);
   const dustPulse = useRef(0);
   const prevShake = useRef(0);
@@ -271,8 +294,27 @@ function Player() {
     if (!body || !card) return;
     body.position.set(sim.x, sim.y, 0);
     card.rotation.set(0, 0, 0);
+    const yaw = THREE.MathUtils.clamp(sim.visualYaw / 0.7, -1, 1);
+    const frame = ((yaw + 1) / 2) * 4;
+    const i0 = Math.min(4, Math.floor(frame));
+    const i1 = Math.min(4, i0 + 1);
+    const frac = frame - i0;
+    const flipping = sim.wreck > 0.02;
+    const flipFrame = flipping ? (1 - sim.wreck / 0.72) * (flips.length - 1) : 0;
+    const f0 = Math.min(flips.length - 1, Math.floor(flipFrame));
+    const f1 = Math.min(flips.length - 1, f0 + 1);
+    const ffrac = flipFrame - f0;
     mats.forEach((mat, index) => {
-      mat.opacity = index === 2 ? 1 : 0;
+      let opacity = 0;
+      if (index === i0) opacity = 1 - frac;
+      if (index === i1) opacity = Math.max(opacity, frac);
+      mat.opacity = flipping ? 0 : opacity;
+    });
+    flips.forEach((mat, index) => {
+      let opacity = 0;
+      if (flipping && index === f0) opacity = 1 - ffrac;
+      if (flipping && index === f1) opacity = Math.max(opacity, ffrac);
+      mat.opacity = opacity;
     });
     if (sim.shake > prevShake.current + 0.12) hitPulse.current += 1;
     prevShake.current = sim.shake;
@@ -301,6 +343,11 @@ function Player() {
           {mats.map((mat, index) => (
             <mesh key={HERO_URLS[index]} material={mat} renderOrder={2}>
               <planeGeometry args={[2.55, 2.55]} />
+            </mesh>
+          ))}
+          {flips.map((mat, index) => (
+            <mesh key={FLIP_URLS[index]} material={mat} renderOrder={3}>
+              <planeGeometry args={[2.7, 2.7]} />
             </mesh>
           ))}
         </group>
@@ -375,7 +422,8 @@ function Actor({ index }: { index: number }) {
     if (box.current) box.current.rotation.z = actor.kind === "box" ? sim.scroll * 0.45 : 0;
     if (face.current) {
       face.current.visible = actor.kind !== "stripe" && actor.kind !== "oil";
-      face.current.rotation.set(0, 0, 0);
+      const tumble = actor.flip > 0 ? (1 - actor.flip / 0.72) * Math.PI * 2 : 0;
+      face.current.rotation.set(0, 0, tumble);
     }
     cars.current.forEach((node, color) => {
       if (node) node.visible = actor.kind === "car" && actor.color % trafficMats.length === color;

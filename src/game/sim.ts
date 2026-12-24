@@ -13,6 +13,7 @@ export type Actor = {
   z: number;
   color: number;
   scored: boolean;
+  flip: number;
 };
 
 export type Spark = {
@@ -48,6 +49,7 @@ export class Sim {
   best = readBest();
   shake = 0;
   visualYaw = 0;
+  wreck = 0;
   steer = 0;
   boost = 0;
   rush = 0;
@@ -69,6 +71,7 @@ export class Sim {
     z: 40,
     color: 0,
     scored: false,
+    flip: 0,
   }));
   sparks: Spark[] = Array.from({ length: 64 }, () => ({
     x: 0,
@@ -100,7 +103,10 @@ export class Sim {
   }
 
   start() {
-    for (const actor of this.actors) actor.alive = false;
+    for (const actor of this.actors) {
+      actor.alive = false;
+      actor.flip = 0;
+    }
     this.status = "play";
     this.x = 0;
     this.y = 0;
@@ -116,6 +122,7 @@ export class Sim {
     this.slip = false;
     this.scroll = 0;
     this.visualYaw = 0;
+    this.wreck = 0;
     this.steer = 0;
     this.shake = 0;
     this.callout = "";
@@ -209,12 +216,19 @@ export class Sim {
     const dist = this.speed * dt;
     this.distance += dist;
     this.scroll += dist;
+    if (this.wreck > 0) this.wreck = Math.max(0, this.wreck - dt);
+    for (const actor of this.actors) {
+      if (actor.flip <= 0) continue;
+      actor.flip -= dt;
+      actor.z += dist * 0.4;
+      if (actor.flip <= 0) actor.alive = false;
+    }
 
     const steps = Math.max(1, Math.ceil(dist / 0.65));
     const step = dist / steps;
     for (let s = 0; s < steps; s++) {
       for (const actor of this.actors) {
-        if (!actor.alive) continue;
+        if (!actor.alive || actor.flip > 0) continue;
         actor.z += step;
         this.collide(actor);
         if (this.status !== "play") return;
@@ -346,7 +360,9 @@ export class Sim {
     }
 
     actor.scored = true;
-    actor.alive = false;
+    this.wreck = 0.72;
+    if (actor.kind === "car" || actor.kind === "truck") actor.flip = 0.72;
+    else actor.alive = false;
     const hit = actor.kind === "truck" ? 26 : actor.kind === "barrier" ? 12 : 16;
     this.fuel = Math.max(0, this.fuel - hit);
     this.speed = Math.min(this.speed, 9);
@@ -405,6 +421,7 @@ export class Sim {
     actor.z = z;
     actor.color = color;
     actor.scored = false;
+    actor.flip = 0;
   }
 
   private spawnGroup() {
