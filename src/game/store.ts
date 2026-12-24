@@ -21,6 +21,12 @@ type HudState = {
   fuel: number;
   combo: number;
   comboName: string;
+  comboLeft: number;
+  comboTimerMax: number;
+  stage: number;
+  darkMix: number;
+  zeroMix: number;
+  difficulty: string;
   callout: string;
   calloutKind: CalloutKind;
   calloutId: number;
@@ -64,6 +70,12 @@ export const useHud = create<HudState>((set) => ({
   fuel: 100,
   combo: 0,
   comboName: "",
+  comboLeft: 0,
+  comboTimerMax: 2.3,
+  stage: 0,
+  darkMix: 0,
+  zeroMix: 0,
+  difficulty: "normal",
   callout: "",
   calloutKind: "info",
   calloutId: 0,

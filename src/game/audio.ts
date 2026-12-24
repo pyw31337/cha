@@ -36,6 +36,51 @@ export const VOICE_SPEC: Record<VoiceKind, { file: string; text: string; priorit
  * only and never plays more often than once every 9 seconds.
  */
 export const VOICE_MIN_GAP_SEC = 9;
+
+/* ------------------------------------------------------------------ */
+/* v4 combo grade voices — 7 escalating shouts (차차차! → 하이퍼차!)      */
+/* ------------------------------------------------------------------ */
+
+export type ComboGradeSpec = {
+  grade: number;
+  file: string;
+  text: string;
+  /** Playback rate — rises with every grade so the shout sounds more excited. */
+  rate: number;
+  /** Presence EQ boost (dB) and stadium slapback level — both rise with grade. */
+  presenceDb: number;
+  echo: number;
+  gain: number;
+};
+
+export const COMBO_GRADE_SPEC: ComboGradeSpec[] = [
+  { grade: 1, file: "audio/combo-1-chachacha.mp3", text: "차차차!", rate: 1.0, presenceDb: 1.5, echo: 0.1, gain: 1.0 },
+  { grade: 2, file: "audio/combo-2-giddong.mp3", text: "기똥차!", rate: 1.04, presenceDb: 2.6, echo: 0.14, gain: 1.04 },
+  { grade: 3, file: "audio/combo-3-giga.mp3", text: "기가차!", rate: 1.08, presenceDb: 3.8, echo: 0.19, gain: 1.08 },
+  { grade: 4, file: "audio/combo-4-super.mp3", text: "슈퍼차!", rate: 1.12, presenceDb: 5.0, echo: 0.24, gain: 1.12 },
+  { grade: 5, file: "audio/combo-5-mega.mp3", text: "메가차!", rate: 1.16, presenceDb: 6.2, echo: 0.29, gain: 1.16 },
+  { grade: 6, file: "audio/combo-6-ultra.mp3", text: "울트라차!", rate: 1.2, presenceDb: 7.4, echo: 0.34, gain: 1.2 },
+  { grade: 7, file: "audio/combo-7-hyper.mp3", text: "하이퍼차!", rate: 1.25, presenceDb: 8.8, echo: 0.4, gain: 1.26 },
+];
+
+/** Grade voices never play faster than this (a new grade cuts the previous one). */
+export const COMBO_VOICE_MIN_GAP_SEC = 0.9;
+
+const comboBuffers: (AudioBuffer | null)[] = [null, null, null, null, null, null, null];
+const comboLoading = new Set<number>();
+const comboMissing = new Set<number>();
+let activeComboSource: AudioBufferSourceNode | null = null;
+let activeComboUntil = 0;
+let lastComboVoiceAt = -100;
+let lastComboGradePlayed = 0;
+let comboVoiceCuts = 0;
+const comboVoiceLog: { grade: number; text: string; rate: number; at: number; combo: number; file: string }[] = [];
+
+/** Recent combo-grade voice events (grade + playbackRate) — used by automated checks. */
+export function getComboVoiceLog() {
+  return comboVoiceLog.slice();
+}
+
 const voiceBuffers = new Map<VoiceKind, AudioBuffer>();
 const voiceLoading = new Set<VoiceKind>();
 const voiceMissing = new Set<VoiceKind>();
@@ -66,7 +111,22 @@ function voiceAllowed() {
   return settings.voice && !settings.muted;
 }
 
+function stopComboVoice() {
+  if (activeComboSource) {
+    try {
+      activeComboSource.onended = null;
+      activeComboSource.stop();
+    } catch {
+      /* already stopped */
+    }
+    activeComboSource = null;
+    comboVoiceCuts += 1;
+  }
+  activeComboUntil = 0;
+}
+
 function stopActiveVoice() {
+  stopComboVoice();
   if (activeVoiceSource) {
     try {
       activeVoiceSource.onended = null;
@@ -92,6 +152,26 @@ export function preloadVoices() {
   voicesPreloaded = true;
   void ensure().then(() => {
     if (!ctx) return;
+    /* v4 combo grade shout clips (7 mp3) */
+    COMBO_GRADE_SPEC.forEach((spec, i) => {
+      if (comboBuffers[i] || comboLoading.has(i) || comboMissing.has(i)) return;
+      comboLoading.add(i);
+      fetch(pub(`/${spec.file}`))
+        .then((res) => {
+          if (!res.ok) throw new Error(`combo voice ${res.status}`);
+          return res.arrayBuffer();
+        })
+        .then((data) => ctx!.decodeAudioData(data))
+        .then((buffer) => {
+          comboBuffers[i] = buffer;
+        })
+        .catch(() => {
+          comboMissing.add(i);
+        })
+        .finally(() => {
+          comboLoading.delete(i);
+        });
+    });
     (Object.keys(VOICE_SPEC) as VoiceKind[]).forEach((kind) => {
       if (voiceBuffers.has(kind) || voiceLoading.has(kind) || voiceMissing.has(kind)) return;
       voiceLoading.add(kind);
@@ -197,6 +277,155 @@ export function playVoice(kind: VoiceKind) {
   // Not decoded yet: kick off loading once audio context is available.
   if (!voiceMissing.has(kind)) preloadVoices();
   speechFallback(spec.text);
+}
+
+/**
+ * Play the combo grade shout for combo 1→7 (차차차! → 하이퍼차!).
+ * - separate channel from the 9s-cooldown "박서준!" cheer: a new grade cuts the
+ *   previous shout immediately (min 0.9s apart)
+ * - every grade raises playbackRate (1.00 → 1.25), presence EQ, stadium slapback
+ *   and gain, plus a synth hit/cheer layer whose brightness follows the grade so
+ *   the voice audibly escalates from playful to unhinged
+ */
+export function playComboGrade(grade: number, combo = grade) {
+  const g = Math.max(1, Math.min(7, Math.floor(grade)));
+  const spec = COMBO_GRADE_SPEC[g - 1]!;
+  if (!voiceAllowed()) return;
+  const now = nowSec();
+  if (now - lastComboVoiceAt < COMBO_VOICE_MIN_GAP_SEC) return;
+  stopComboVoice();
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      /* ignore */
+    }
+  }
+  lastComboVoiceAt = now;
+  lastComboGradePlayed = g;
+  comboVoiceLog.push({ grade: g, text: spec.text, rate: spec.rate, at: Math.round(now * 1000), combo, file: spec.file });
+  if (comboVoiceLog.length > 60) comboVoiceLog.shift();
+
+  /* escalating synth hit + crowd-air layer (lives on the SFX bus) */
+  playGradeFanfare(g);
+
+  const buffer = comboBuffers[g - 1];
+  if (buffer && ctx && voiceBus) {
+    if (ctx.state === "suspended") void ctx.resume();
+    const t0 = ctx.currentTime;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = spec.rate;
+
+    /* presence EQ: high-shelf + nasal mid peaking, both climb with the grade */
+    const shelf = ctx.createBiquadFilter();
+    shelf.type = "highshelf";
+    shelf.frequency.value = 2600;
+    shelf.gain.value = spec.presenceDb;
+    const peak = ctx.createBiquadFilter();
+    peak.type = "peaking";
+    peak.frequency.value = 1250 + g * 110;
+    peak.Q.value = 1.1;
+    peak.gain.value = spec.presenceDb * 0.55;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 110;
+
+    const dry = ctx.createGain();
+    dry.gain.value = spec.gain;
+
+    /* stadium slapback echo: short delay + feedback, wet level climbs with grade */
+    const delay = ctx.createDelay(1);
+    delay.delayTime.value = 0.085 + g * 0.006;
+    const fb = ctx.createGain();
+    fb.gain.value = 0.16 + g * 0.028;
+    const wet = ctx.createGain();
+    wet.gain.value = spec.echo;
+    const echoLp = ctx.createBiquadFilter();
+    echoLp.type = "lowpass";
+    echoLp.frequency.value = 3600;
+
+    source.connect(hp);
+    hp.connect(shelf);
+    shelf.connect(peak);
+    peak.connect(dry);
+    dry.connect(voiceBus);
+    peak.connect(delay);
+    delay.connect(echoLp);
+    echoLp.connect(fb);
+    fb.connect(delay);
+    echoLp.connect(wet);
+    wet.connect(voiceBus);
+
+    source.onended = () => {
+      if (activeComboSource === source) {
+        activeComboSource = null;
+        activeComboUntil = 0;
+      }
+    };
+    activeComboSource = source;
+    const dur = buffer.duration / spec.rate;
+    activeComboUntil = now + dur + 0.25;
+    try {
+      source.start(t0);
+    } catch {
+      activeComboSource = null;
+      speechFallback(spec.text);
+    }
+    return;
+  }
+
+  if (!comboMissing.has(g - 1)) preloadVoices();
+  /* speech fallback: pitch and rate climb with the grade too */
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    try {
+      const synth = window.speechSynthesis;
+      const utter = new SpeechSynthesisUtterance(spec.text);
+      utter.lang = "ko-KR";
+      utter.pitch = 1.0 + (g - 1) * 0.075;
+      utter.rate = spec.rate;
+      utter.volume = Math.max(0, Math.min(1, getSettings().voiceVol));
+      synth.cancel();
+      synth.speak(utter);
+      activeComboUntil = now + 0.6 + spec.text.length * 0.12;
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** Last grade played + its rate (test hook). */
+export function getComboVoiceState() {
+  return {
+    lastComboGradePlayed,
+    lastComboRate: COMBO_GRADE_SPEC[Math.max(0, lastComboGradePlayed - 1)]?.rate ?? 0,
+    cuts: comboVoiceCuts,
+  };
+}
+
+/** Escalating synth hit that layers under the grade shout — brighter & louder with grade. */
+function playGradeFanfare(g: number) {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  const lift = 1 + (g - 1) * 0.09;
+  /* deterministic pentatonic rise: every grade adds a note */
+  const notes = [523, 659, 784, 1046, 1318, 1568, 1976];
+  for (let i = 0; i < Math.min(notes.length, 2 + g); i++) {
+    const f = (notes[i] ?? 523) * lift;
+    tone(sfxBus, f, 0.11, "sawtooth", 0.025 + g * 0.004, now + i * 0.035);
+    tone(sfxBus, f * 2, 0.08, "square", 0.012 + g * 0.002, now + i * 0.035);
+  }
+  /* crowd-air riser (noise sweep rises in pitch with the grade) */
+  noiseSweep(sfxBus, now, 0.24 + g * 0.02, 500 + g * 140, 2600 + g * 520, 0.035 + g * 0.008, 1.3);
+  if (g >= 4) {
+    /* sub impact + crash shimmer once the shouts get frantic */
+    tone(sfxBus, 96 - g * 4, 0.32, "sine", 0.06 + g * 0.012, now, -52);
+    noise(sfxBus, 0.3, 0.03 + g * 0.006, now + 0.01, 4200 + g * 300, "highpass", 0.5);
+  }
+  if (g >= 6) {
+    /* "치잉" sparkle stack at the top grades */
+    for (let i = 0; i < 6; i++) tone(sfxBus, (1568 + i * 240) * lift, 0.08, "triangle", 0.02, now + 0.12 + i * 0.035);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -981,9 +1210,9 @@ function tickBgm() {
     step += 1;
     nextAt += stepDur();
   }
-  /* duck the BGM slightly while a cheer voice line is playing */
+  /* duck the BGM slightly while a cheer / combo-grade voice line is playing */
   if (bgmDuck) {
-    const ducked = nowSec() < activeVoiceUntil ? 0.4 : 1;
+    const ducked = nowSec() < Math.max(activeVoiceUntil, activeComboUntil) ? 0.4 : 1;
     bgmDuck.gain.setTargetAtTime(ducked, ctx.currentTime, 0.045);
   }
   bgmTimer = window.setTimeout(tickBgm, 60);

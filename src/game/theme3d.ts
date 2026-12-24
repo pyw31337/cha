@@ -23,10 +23,10 @@ type PaintOpts = {
 
 let _toonGrad: THREE.DataTexture | null = null;
 
-/** 4-band cel-shading ramp shared by every MeshToonMaterial. */
+/** 4-band high-key cel-shading ramp shared by every MeshToonMaterial (v4: bright, vivid shadow floor). */
 export function toonGradient() {
   if (!_toonGrad) {
-    const data = new Uint8Array([72, 140, 205, 255]);
+    const data = new Uint8Array([148, 202, 238, 255]);
     const tex = new THREE.DataTexture(data, data.length, 1, THREE.RedFormat);
     tex.minFilter = THREE.NearestFilter;
     tex.magFilter = THREE.NearestFilter;
@@ -35,6 +35,19 @@ export function toonGradient() {
     _toonGrad = tex;
   }
   return _toonGrad;
+}
+
+const _vividTmp = new THREE.Color();
+/** Push a hex colour toward the saturated, clean cartoon palette (greys/whites stay neutral). */
+export function vividColor(color: string): string {
+  _vividTmp.set(color);
+  const hsl = { h: 0, s: 0, l: 0 };
+  _vividTmp.getHSL(hsl);
+  if (hsl.s > 0.06) {
+    _vividTmp.setHSL(hsl.h, Math.min(1, hsl.s * 1.22 + 0.06), Math.min(0.9, hsl.l * 1.04 + 0.02));
+    return `#${_vividTmp.getHexString()}`;
+  }
+  return color;
 }
 
 export const INK_COLOR = "#101016";
@@ -87,7 +100,7 @@ export function paint(color: string, opts: PaintOpts = {}) {
   let mat = paintCache.get(key);
   if (!mat) {
     mat = new THREE.MeshToonMaterial({
-      color,
+      color: vividColor(color),
       gradientMap: toonGradient(),
       emissive: new THREE.Color(opts.emissive ?? "#000000"),
       emissiveIntensity: opts.emissiveIntensity ?? 0,
@@ -118,7 +131,7 @@ export function toonMaterial(opts: {
   metalness?: number;
 }) {
   return new THREE.MeshToonMaterial({
-    color: opts.color ?? "#ffffff",
+    color: vividColor(opts.color ?? "#ffffff"),
     gradientMap: toonGradient(),
     map: opts.map ?? null,
     emissive: new THREE.Color(opts.emissive ?? "#000000"),
@@ -264,98 +277,98 @@ export const THEMES: ThemeColors[] = [
   {
     name: "morning",
     label: "아침 해안도로",
-    skyTop: "#1f7fe0",
-    skyMid: "#66bdf7",
-    skyHorizon: "#ffe9b8",
-    sun: "#fff6cf",
-    sunGlow: "#ffd98a",
-    fog: "#bfe4fb",
-    fogNear: 70,
-    fogFar: 235,
-    hemiSky: "#d6efff",
-    hemiGround: "#b79a6c",
-    hemiIntensity: 1.15,
-    dirColor: "#fff2d2",
-    dirIntensity: 2.5,
-    seaDeep: "#0e6aa8",
-    seaShallow: "#3fc2e8",
+    skyTop: "#0f77ff",
+    skyMid: "#4fc6ff",
+    skyHorizon: "#fff0b0",
+    sun: "#fff8d2",
+    sunGlow: "#ffd56a",
+    fog: "#a9e4ff",
+    fogNear: 54,
+    fogFar: 236,
+    hemiSky: "#dff4ff",
+    hemiGround: "#d0a35c",
+    hemiIntensity: 1.24,
+    dirColor: "#fff4d8",
+    dirIntensity: 2.55,
+    seaDeep: "#0758d8",
+    seaShallow: "#22d2ff",
     foam: "#ffffff",
     cloud: "#ffffff",
-    cloudOpacity: 0.92,
+    cloudOpacity: 0.96,
     night: 0,
-    grass: "#69c35a",
-    grassDark: "#3f9c4a",
-    sand: "#f4dca4",
-    sandWet: "#d9b978",
+    grass: "#5ce05a",
+    grassDark: "#27aa4a",
+    sand: "#ffe29a",
+    sandWet: "#f0b45a",
     lampGlow: "#fff2c2",
     windowLight: "#9fd8ff",
-    neonA: "#ff4fa3",
-    neonB: "#37e3ff",
-    ambient: 0.28,
+    neonA: "#ff3f9e",
+    neonB: "#22e6ff",
+    ambient: 0.34,
   },
   {
     name: "sunset",
     label: "노을 해안도로",
-    skyTop: "#3a3390",
-    skyMid: "#ff7a63",
-    skyHorizon: "#ffd56b",
-    sun: "#ffb347",
-    sunGlow: "#ff7040",
-    fog: "#ffad8a",
-    fogNear: 60,
-    fogFar: 220,
-    hemiSky: "#ffb491",
-    hemiGround: "#6c4a3e",
-    hemiIntensity: 1.0,
-    dirColor: "#ff9b58",
-    dirIntensity: 2.7,
-    seaDeep: "#252a78",
-    seaShallow: "#ff8a6a",
-    foam: "#ffe9cc",
-    cloud: "#ffc4a8",
-    cloudOpacity: 0.88,
-    night: 0.25,
-    grass: "#7e9d4c",
-    grassDark: "#56723f",
-    sand: "#f0bb87",
-    sandWet: "#c98a60",
+    skyTop: "#3a2fd0",
+    skyMid: "#ff6a4e",
+    skyHorizon: "#ffd248",
+    sun: "#ffb02e",
+    sunGlow: "#ff5a2e",
+    fog: "#ff9a72",
+    fogNear: 50,
+    fogFar: 222,
+    hemiSky: "#ffb48c",
+    hemiGround: "#7a4a38",
+    hemiIntensity: 1.06,
+    dirColor: "#ff9a4e",
+    dirIntensity: 2.75,
+    seaDeep: "#1e248c",
+    seaShallow: "#ff7e58",
+    foam: "#fff0d4",
+    cloud: "#ffc0a0",
+    cloudOpacity: 0.9,
+    night: 0.22,
+    grass: "#8fc050",
+    grassDark: "#5a8a3c",
+    sand: "#ffb878",
+    sandWet: "#e08a50",
     lampGlow: "#ffd27a",
     windowLight: "#ffe39a",
-    neonA: "#ff6a3d",
-    neonB: "#ffd23d",
-    ambient: 0.24,
+    neonA: "#ff5a2e",
+    neonB: "#ffd21a",
+    ambient: 0.28,
   },
   {
     name: "night",
     label: "야경 네온도로",
-    skyTop: "#050819",
-    skyMid: "#151f58",
-    skyHorizon: "#4a2a8f",
+    skyTop: "#050a22",
+    skyMid: "#1a2680",
+    skyHorizon: "#6a2ac0",
     sun: "#e9f0ff",
     sunGlow: "#7a8cff",
-    fog: "#10183f",
-    fogNear: 55,
-    fogFar: 200,
-    hemiSky: "#31479c",
-    hemiGround: "#0e1024",
-    hemiIntensity: 0.75,
+    fog: "#141c56",
+    fogNear: 46,
+    fogFar: 206,
+    hemiSky: "#3d58c8",
+    hemiGround: "#121430",
+    hemiIntensity: 0.86,
     dirColor: "#a8beff",
-    dirIntensity: 1.25,
-    seaDeep: "#050f30",
-    seaShallow: "#1b4a9e",
+    dirIntensity: 1.4,
+    seaDeep: "#04104a",
+    seaShallow: "#1e62e0",
     foam: "#9fd6ff",
-    cloud: "#47558f",
+    cloud: "#4a5aa8",
     cloudOpacity: 0.55,
     night: 1,
-    grass: "#1d4a3d",
-    grassDark: "#123329",
-    sand: "#6f6a8f",
-    sandWet: "#45456c",
+    grass: "#1a6a4c",
+    grassDark: "#0e4032",
+    sand: "#7a72b8",
+    sandWet: "#4a4880",
     lampGlow: "#ffe9a8",
     windowLight: "#ffd98a",
-    neonA: "#ff3fa4",
-    neonB: "#39e6ff",
-    ambient: 0.32,
+    neonA: "#ff2fa0",
+    neonB: "#22e6ff",
+    ambient: 0.36,
   },
 ];
 

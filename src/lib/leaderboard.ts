@@ -44,7 +44,7 @@ export const NICKNAME_PRESETS = ["박서준", "아빠", "엄마"] as const;
 /** Build-time override first, then the default worker URL. */
 export const LEADERBOARD_API_URL =
   ((import.meta.env?.VITE_LEADERBOARD_API as string | undefined) || "").trim().replace(/\/+$/, "") ||
-  "https://cha-leaderboard.pyw31337.workers.dev";
+  "https://cha-leaderboard.pyw213.workers.dev";
 
 const NICK_KEY = "chacha-nickname-v1";
 const LOCAL_KEY = "chacha-leaderboard-local-v1";
