@@ -102,14 +102,6 @@ function ChonkCar({
   );
 }
 
-const HERO_URLS = [
-  pub("/sprites/hero-r2.png"),
-  pub("/sprites/hero-r1.png"),
-  pub("/sprites/hero.png"),
-  pub("/sprites/hero-l1.png"),
-  pub("/sprites/hero-l2.png"),
-  pub("/sprites/hero-air.png"),
-];
 const TRAFFIC_SETS = [
   [pub("/sprites/car-blue-r.png"), pub("/sprites/car-blue.png"), pub("/sprites/car-blue-l.png")],
   [pub("/sprites/car-red-r.png"), pub("/sprites/car-red.png"), pub("/sprites/car-red-l.png")],
@@ -124,12 +116,6 @@ const PALM_ANGLES = [pub("/sprites/palm-far.png"), pub("/sprites/palm.png"), pub
 const SHOP_ANGLES = [pub("/sprites/shop-far.png"), pub("/sprites/shop.png"), pub("/sprites/shop-near.png")];
 const HOTEL_ANGLES = [pub("/sprites/hotel-far.png"), pub("/sprites/hotel.png"), pub("/sprites/hotel-near.png")];
 const LAMP_ANGLES = [pub("/sprites/lamp-far.png"), pub("/sprites/lamp.png"), pub("/sprites/lamp-near.png")];
-const FLIP_URLS = [
-  pub("/sprites/flip-1.png"),
-  pub("/sprites/flip-2.png"),
-  pub("/sprites/flip-3.png"),
-  pub("/sprites/flip-4.png"),
-];
 const SLIP_FX = [pub("/sprites/fx-slip-1.png"), pub("/sprites/fx-slip-2.png"), pub("/sprites/fx-slip-3.png")];
 const BOOST_FX = [pub("/sprites/fx-boost-1.png"), pub("/sprites/fx-boost-2.png"), pub("/sprites/fx-boost-3.png")];
 const HIT_FX = [pub("/sprites/fx-hit-1.png"), pub("/sprites/fx-hit-2.png"), pub("/sprites/fx-hit-3.png")];
@@ -318,24 +304,7 @@ function Player() {
   const root = useRef<THREE.Group>(null);
   const face = useRef<THREE.Group>(null);
   const shadow = useRef<THREE.Mesh>(null);
-  const mats = useMemo(
-    () =>
-      HERO_URLS.map((url, index) => {
-        const mat = spriteMaterial(url);
-        mat.opacity = index === 2 ? 1 : 0;
-        return mat;
-      }),
-    [],
-  );
-  const flips = useMemo(
-    () =>
-      FLIP_URLS.map((url) => {
-        const mat = spriteMaterial(url);
-        mat.opacity = 0;
-        return mat;
-      }),
-    [],
-  );
+  const mat = useMemo(() => spriteMaterial(pub("/sprites/hero.png")), []);
   const hitPulse = useRef(0);
   const dustPulse = useRef(0);
   const prevShake = useRef(0);
@@ -347,12 +316,6 @@ function Player() {
     body.position.set(sim.x, sim.y, 0);
     const flipping = sim.wreck > 0.02;
     card.rotation.set(0, 0, flipping ? (1 - sim.wreck / 0.72) * Math.PI * 2 : 0);
-    mats.forEach((mat, index) => {
-      mat.opacity = index === 2 ? 1 : 0;
-    });
-    flips.forEach((mat) => {
-      mat.opacity = 0;
-    });
     if (sim.shake > prevShake.current + 0.12) hitPulse.current += 1;
     prevShake.current = sim.shake;
     const airborne = sim.y > 0.3;
@@ -377,16 +340,9 @@ function Player() {
           <FxLoop urls={BOOST_FX} active={() => sim.boost > 0 || sim.rush > 0} fps={12} size={[1.7, 2.6]} position={[0, -0.72, 0.85]} />
           <FxLoop urls={SLIP_FX} active={() => sim.slip} fps={14} size={[1.15, 1.8]} position={[0, -0.85, 1.05]} />
           <FxBurst urls={HIT_FX} pulse={hitPulse} fps={12} size={[2.1, 2.1]} />
-          {mats.map((mat, index) => (
-            <mesh key={HERO_URLS[index]} material={mat} renderOrder={2}>
-              <planeGeometry args={[2.55, 2.55]} />
-            </mesh>
-          ))}
-          {flips.map((mat, index) => (
-            <mesh key={FLIP_URLS[index]} material={mat} renderOrder={3}>
-              <planeGeometry args={[2.7, 2.7]} />
-            </mesh>
-          ))}
+          <mesh material={mat} renderOrder={2}>
+            <planeGeometry args={[2.55, 2.55]} />
+          </mesh>
         </group>
       </group>
       <Dust pulse={dustPulse} />
