@@ -136,20 +136,30 @@ function Home() {
       </div>
 
       {hud.phase === "play" && !pausedOn ? (
-        <button
-          type="button"
-          aria-label="점프"
-          className="absolute top-[28%] right-2 z-20 size-24"
-          onPointerDown={(event) => {
-            event.preventDefault();
-            event.currentTarget.setPointerCapture(event.pointerId);
-            holdKey("Space", true);
-          }}
-          onPointerUp={() => holdKey("Space", false)}
-          onPointerCancel={() => holdKey("Space", false)}
-        >
-          <JumpBadge />
-        </button>
+        <div className="absolute inset-x-0 bottom-1 z-20 flex items-end justify-between px-1 pb-[max(4px,env(safe-area-inset-bottom))]">
+          <LaneButton label="왼쪽" code="ArrowLeft">
+            <Chevron dir="left" />
+          </LaneButton>
+          <div className="flex flex-col items-center gap-2">
+            <button
+              type="button"
+              aria-label="점프"
+              className="size-28"
+              onPointerDown={(event) => {
+                event.preventDefault();
+                event.currentTarget.setPointerCapture(event.pointerId);
+                holdKey("Space", true);
+              }}
+              onPointerUp={() => holdKey("Space", false)}
+              onPointerCancel={() => holdKey("Space", false)}
+            >
+              <JumpBadge />
+            </button>
+            <LaneButton label="오른쪽" code="ArrowRight">
+              <Chevron dir="right" />
+            </LaneButton>
+          </div>
+        </div>
       ) : null}
 
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col items-center pb-[max(6px,env(safe-area-inset-bottom))]">
@@ -220,17 +230,6 @@ function Home() {
               시작 Start
             </button>
           </div>
-        </div>
-      ) : null}
-
-      {hud.phase === "play" && !pausedOn ? (
-        <div className="absolute inset-x-0 bottom-1 z-20 flex items-end justify-between px-1 pb-[max(4px,env(safe-area-inset-bottom))]">
-          <LaneButton label="왼쪽" code="ArrowLeft">
-            <Chevron dir="left" />
-          </LaneButton>
-          <LaneButton label="오른쪽" code="ArrowRight">
-            <Chevron dir="right" />
-          </LaneButton>
         </div>
       ) : null}
     </main>
