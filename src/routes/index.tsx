@@ -110,7 +110,7 @@ function Home() {
 
       {hud.boosting ? (
         <p
-          className="pointer-events-none absolute top-[34%] left-4 z-10 -rotate-6 font-display text-5xl text-[#ff9a1a]"
+          className="pointer-events-none absolute top-[30%] left-3 z-10 font-display text-2xl text-[#ff9a1a]"
           style={{ WebkitTextStroke: "6px #5a2a00", paintOrder: "stroke fill" }}
         >
           TURBO
@@ -152,18 +152,21 @@ function Home() {
         </button>
       ) : null}
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-[18%] z-10 flex flex-col items-center">
-        <p className="font-display text-[68px] leading-none text-white" style={stroke}>
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col items-center pb-[max(6px,env(safe-area-inset-bottom))]">
+        <p
+          className="font-display text-[26px] leading-none text-white"
+          style={{ WebkitTextStroke: "3px #14181d", paintOrder: "stroke fill" }}
+        >
           {kmLabel}
         </p>
-        <div className="mt-1 flex items-center gap-1">
-          <span className="text-[10px] font-bold leading-tight text-white/90">
+        <div className="mt-0.5 flex items-center gap-1">
+          <span className="text-[9px] font-bold leading-tight text-white/90">
             Pow
             <br />
             Eco
           </span>
           <GasCan />
-          <div className="flex h-5 w-[min(46vw,280px)] gap-px overflow-hidden border-2 border-[#111] bg-[#111]">
+          <div className="flex h-3 w-[min(34vw,168px)] gap-px overflow-hidden border border-[#111] bg-[#111]">
             {Array.from({ length: segments }, (_, index) => {
               const on = index < filled;
               const t = index / (segments - 1);
@@ -171,7 +174,7 @@ function Home() {
               return <div key={index} className="h-full flex-1" style={{ background: on ? color : "#2a2a2a" }} />;
             })}
           </div>
-          <span className="w-8 text-center font-display text-sm text-white" style={{ textShadow: "0 1px 0 #111" }}>
+          <span className="w-6 text-center text-[10px] font-bold text-white" style={{ textShadow: "0 1px 0 #111" }}>
             {Math.round(hud.speed)}
           </span>
         </div>

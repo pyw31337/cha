@@ -5,13 +5,6 @@ import { LANE_W, sim } from "@/game/sim";
 import { pub } from "@/game/publicUrl";
 import { inkShell, toon } from "@/game/theme3d";
 
-const glow = new THREE.MeshBasicMaterial({
-  color: "#f4fbff",
-  transparent: true,
-  opacity: 0.82,
-  depthWrite: false,
-});
-
 function Block({
   args,
   position,
@@ -133,6 +126,22 @@ const BOOST_FX = [pub("/sprites/fx-boost-1.png"), pub("/sprites/fx-boost-2.png")
 const HIT_FX = [pub("/sprites/fx-hit-1.png"), pub("/sprites/fx-hit-2.png"), pub("/sprites/fx-hit-3.png")];
 const DUST_FX = [pub("/sprites/fx-dust-1.png"), pub("/sprites/fx-dust-2.png"), pub("/sprites/fx-dust-3.png")];
 
+function fxMaterial(url: string) {
+  const map = new THREE.TextureLoader().load(url);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshBasicMaterial({
+    map,
+    transparent: true,
+    depthWrite: false,
+    alphaTest: 0.04,
+    side: THREE.DoubleSide,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.DstColorFactor,
+    blendDst: THREE.OneFactor,
+    toneMapped: false,
+  });
+}
 function spriteMaterial(url: string) {
   const map = new THREE.TextureLoader().load(url);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -198,7 +207,7 @@ function FxLoop({
   size: [number, number];
   position?: [number, number, number];
 }) {
-  const mats = useMemo(() => urls.map(spriteMaterial), [urls]);
+  const mats = useMemo(() => urls.map(fxMaterial), [urls]);
   const clock = useRef(0);
   useFrame((_, delta) => {
     if (!active()) {
@@ -209,6 +218,9 @@ function FxLoop({
     }
     clock.current += Math.min(delta, 0.05) * fps;
     paintFrames(mats, clock.current, true);
+    mats.forEach((mat) => {
+      mat.opacity *= 0.42;
+    });
   });
   return (
     <group position={position}>
@@ -232,7 +244,7 @@ function FxBurst({
   fps: number;
   size: [number, number];
 }) {
-  const mats = useMemo(() => urls.map(spriteMaterial), [urls]);
+  const mats = useMemo(() => urls.map(fxMaterial), [urls]);
   const seen = useRef(pulse.current);
   const clock = useRef(0);
   const playing = useRef(false);
@@ -250,6 +262,11 @@ function FxBurst({
     }
     clock.current += Math.min(delta, 0.05) * fps;
     playing.current = paintFrames(mats, clock.current, false);
+    if (playing.current) {
+      mats.forEach((mat) => {
+        mat.opacity *= 0.5;
+      });
+    }
   });
   return (
     <group>
@@ -337,9 +354,9 @@ function Player() {
       </mesh>
       <group ref={root}>
         <group ref={face} position={[0, 1.2, 0]}>
-          <FxLoop urls={BOOST_FX} active={() => sim.boost > 0 || sim.rush > 0} fps={16} size={[6.4, 6.4]} position={[0, 0.15, 0.15]} />
-          <FxLoop urls={SLIP_FX} active={() => sim.slip || sim.rush > 0} fps={18} size={[2.4, 3.6]} position={[0, -0.15, -0.2]} />
-          <FxBurst urls={HIT_FX} pulse={hitPulse} fps={14} size={[4.2, 4.2]} />
+          <FxLoop urls={BOOST_FX} active={() => sim.boost > 0 || sim.rush > 0} fps={12} size={[1.7, 2.6]} position={[0, -0.72, 0.85]} />
+          <FxLoop urls={SLIP_FX} active={() => sim.slip} fps={14} size={[1.15, 1.8]} position={[0, -0.85, 1.05]} />
+          <FxBurst urls={HIT_FX} pulse={hitPulse} fps={12} size={[2.1, 2.1]} />
           {mats.map((mat, index) => (
             <mesh key={HERO_URLS[index]} material={mat} renderOrder={2}>
               <planeGeometry args={[2.55, 2.55]} />
@@ -373,63 +390,35 @@ function Dust({ pulse }: { pulse: { current: number } }) {
   );
 }
 
-function Vortex() {
-  const ref = useRef<THREE.Group>(null);
-  const glowMap = useMemo(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 256;
-    canvas.height = 256;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    const radial = ctx.createRadialGradient(128, 128, 8, 128, 128, 122);
-    radial.addColorStop(0, "rgba(255,255,255,1)");
-    radial.addColorStop(0.28, "rgba(210,236,255,0.85)");
-    radial.addColorStop(0.55, "rgba(90,170,255,0.28)");
-    radial.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = radial;
-    ctx.fillRect(0, 0, 256, 256);
-    const map = new THREE.CanvasTexture(canvas);
-    map.colorSpace = THREE.SRGBColorSpace;
-    return map;
-  }, []);
-  const blast = useMemo(
+function BoostStreak() {
+  const mat = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
-        map: glowMap,
-        color: "#ffffff",
+        color: "#cfe6ff",
         transparent: true,
+        opacity: 0,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
+        blending: THREE.CustomBlending,
+        blendEquation: THREE.AddEquation,
+        blendSrc: THREE.DstColorFactor,
+        blendDst: THREE.OneFactor,
         toneMapped: false,
       }),
-    [glowMap],
+    [],
   );
-  useFrame((_, delta) => {
-    const group = ref.current;
-    if (!group) return;
-    const on = sim.status === "play" && (sim.boost > 0 || sim.rush > 0 || sim.slip || sim.wreck > 0.2);
-    group.visible = on;
-    if (!on) return;
-    group.position.set(sim.x, 0.7 + sim.y, 0.2);
-    group.rotation.z += delta * (sim.boost > 0 ? 9 : 5);
-    const scale = sim.wreck > 0.2 ? 1.7 : sim.boost > 0 ? 1.35 : 1;
-    group.scale.setScalar(scale);
+  const ref = useRef<THREE.Mesh>(null);
+  useFrame(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const on = sim.status === "play" && (sim.boost > 0 || sim.rush > 0 || sim.slip);
+    mat.opacity = on ? (sim.boost > 0 ? 0.45 : 0.22) : 0;
+    mesh.visible = on;
+    mesh.position.set(sim.x, 0.05, 2.4);
   });
   return (
-    <group ref={ref} visible={false}>
-      <mesh material={blast} position={[0, 0.4, 0.4]}>
-        <planeGeometry args={[7.2, 7.2]} />
-      </mesh>
-      <mesh rotation={[Math.PI / 2.5, 0, 0]} material={glow}>
-        <torusGeometry args={[1.7, 0.09, 8, 32]} />
-      </mesh>
-      <mesh rotation={[Math.PI / 2.15, 0.6, 0.4]} material={glow}>
-        <torusGeometry args={[2.35, 0.06, 8, 32]} />
-      </mesh>
-      <mesh rotation={[1.15, 0.2, 0.8]} material={glow}>
-        <torusGeometry args={[3.05, 0.045, 6, 28]} />
-      </mesh>
-    </group>
+    <mesh ref={ref} rotation={[-Math.PI / 2, 0, 0]} material={mat} visible={false}>
+      <planeGeometry args={[1.15, 3.6]} />
+    </mesh>
   );
 }
 
@@ -723,17 +712,20 @@ function Rig() {
   const look = useMemo(() => new THREE.Vector3(), []);
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    desired.set(sim.x, 8.6, 13.4);
+    const pace = THREE.MathUtils.smoothstep(sim.speed, 22, 56);
+    const height = THREE.MathUtils.lerp(4.15, 9.4, pace);
+    const back = THREE.MathUtils.lerp(5.6, 14.8, pace);
+    desired.set(sim.x, height, back);
     if (sim.shake > 0) {
       desired.x += (Math.random() - 0.5) * sim.shake * 0.28;
       desired.y += (Math.random() - 0.5) * sim.shake * 0.12;
     }
     camera.position.lerp(desired, 1 - Math.exp(-6 * dt));
-    look.set(sim.x, 0.5, -24);
+    look.set(sim.x, 0.45, THREE.MathUtils.lerp(-8, -26, pace));
     camera.lookAt(look);
     if (camera instanceof THREE.PerspectiveCamera) {
-      const kick = sim.boost > 0 || sim.rush > 0 ? 8 : 0;
-      const target = 52 + Math.min(sim.speed, 58) * 0.16 + kick;
+      const kick = sim.boost > 0 || sim.rush > 0 ? 3 : 0;
+      const target = THREE.MathUtils.lerp(40, 54, pace) + kick;
       camera.fov += (target - camera.fov) * (1 - Math.exp(-3 * dt));
       camera.updateProjectionMatrix();
     }
@@ -756,7 +748,7 @@ function Scene() {
         <Actor key={index} index={index} />
       ))}
       <Sparks />
-      <Vortex />
+      <BoostStreak />
       <Rig />
     </>
   );
@@ -766,7 +758,7 @@ export function RaceCanvas() {
   return (
     <Canvas
       dpr={[1, 1.5]}
-      camera={{ position: [0, 8.6, 13.4], fov: 52, near: 0.1, far: 320 }}
+      camera={{ position: [0, 4.15, 5.6], fov: 40, near: 0.1, far: 320 }}
       gl={{ antialias: true, powerPreference: "high-performance" }}
     >
       <Scene />
