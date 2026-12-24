@@ -9,4 +9,4 @@ compatibility_date = "2026-01-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "cha-leaderboard"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "00a4d328-cd5c-4cf7-b5e1-2dab18ccd692"

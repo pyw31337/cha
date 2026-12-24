@@ -453,3 +453,381 @@
   box-shadow: inset 0 0 26px 2px rgba(255, 180, 40, 0.26);
   animation: fever-throb 0.5s ease-in-out infinite alternate;
 }
+
+/* ================================================================== */
+/* v4: combo stage transformation (bright coast → zero zone / madmax)  */
+/* ================================================================== */
+
+.stage-vignette {
+  background: radial-gradient(
+    ellipse at 50% 46%,
+    transparent 44%,
+    rgba(0, 0, 0, 0.3) 70%,
+    rgba(3, 2, 8, 0.82) 100%
+  );
+  transition: opacity 0.3s linear;
+}
+
+/* thin, flickering edge flames (stage 1+) — never touches the centre road */
+.stage-flames {
+  transition: opacity 0.3s linear;
+}
+.stage-flames::before,
+.stage-flames::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.stage-flames::before {
+  /* bottom + top tongues */
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(var(--stage-rgb), 0) 0 22px,
+      rgba(var(--stage-rgb), 0.85) 22px 30px,
+      rgba(255, 240, 220, 0.9) 30px 33px,
+      rgba(var(--stage-rgb), 0.7) 33px 40px,
+      rgba(var(--stage-rgb), 0) 40px 58px
+    )
+    bottom / 100% 34px no-repeat,
+    repeating-linear-gradient(
+      90deg,
+      rgba(var(--stage-rgb), 0) 0 26px,
+      rgba(var(--stage-rgb), 0.55) 26px 33px,
+      rgba(var(--stage-rgb), 0) 33px 52px
+    )
+    top / 100% 22px no-repeat;
+  -webkit-mask-image: linear-gradient(0deg, #000 0 30px, transparent 34px), linear-gradient(180deg, #000 0 20px, transparent 22px);
+  mask-image: linear-gradient(0deg, #000 0 30px, transparent 34px), linear-gradient(180deg, #000 0 20px, transparent 22px);
+  -webkit-mask-composite: source-over;
+  filter: drop-shadow(0 0 10px rgba(var(--stage-rgb), 0.8));
+  animation: flame-lick 0.24s steps(2) infinite alternate;
+}
+.stage-flames::after {
+  /* left + right tongues */
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(var(--stage-rgb), 0) 0 26px,
+      rgba(var(--stage-rgb), 0.7) 26px 34px,
+      rgba(var(--stage-rgb), 0) 34px 56px
+    )
+    left / 20px 100% no-repeat,
+    repeating-linear-gradient(
+      0deg,
+      rgba(var(--stage-rgb), 0) 0 26px,
+      rgba(var(--stage-rgb), 0.7) 26px 34px,
+      rgba(var(--stage-rgb), 0) 34px 56px
+    )
+    right / 20px 100% no-repeat;
+  -webkit-mask-image: linear-gradient(90deg, #000 0 18px, transparent 20px), linear-gradient(270deg, #000 0 18px, transparent 20px);
+  mask-image: linear-gradient(90deg, #000 0 18px, transparent 20px), linear-gradient(270deg, #000 0 18px, transparent 20px);
+  filter: drop-shadow(0 0 10px rgba(var(--stage-rgb), 0.8));
+  animation: flame-lick 0.2s steps(2) infinite alternate-reverse;
+}
+@keyframes flame-lick {
+  from {
+    opacity: 0.65;
+    transform: scaleY(1);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1.18);
+  }
+}
+
+/* zero-zone white-hot inner edge (stage 6+) */
+.zero-core {
+  box-shadow:
+    inset 0 0 26px 2px rgba(255, 255, 255, 0.34),
+    inset 0 0 90px 14px rgba(var(--stage-rgb), 0.58);
+  animation: fever-throb 0.18s ease-in-out infinite alternate;
+}
+
+/* madmax steel + hazard strips framing the screen (stage 5+) */
+.mm-frame {
+  filter: drop-shadow(0 0 10px rgba(0, 0, 0, 0.85));
+}
+.mm-strip {
+  position: absolute;
+  background:
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.55) 0 8px, rgba(0, 0, 0, 0) 8px 22px),
+    linear-gradient(180deg, #6c7682 0%, #343a42 38%, #15181d 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 12px rgba(0, 0, 0, 0.8);
+}
+.mm-top,
+.mm-bottom {
+  left: 0;
+  right: 0;
+  height: clamp(9px, 1.3vw, 15px);
+  clip-path: polygon(
+    0 0, 100% 0, 100% 42%, 97% 100%, 94% 42%, 91% 100%, 88% 42%, 85% 100%, 82% 42%, 79% 100%, 76% 42%, 73% 100%,
+    70% 42%, 67% 100%, 64% 42%, 61% 100%, 58% 42%, 55% 100%, 52% 42%, 49% 100%, 46% 42%, 43% 100%, 40% 42%,
+    37% 100%, 34% 42%, 31% 100%, 28% 42%, 25% 100%, 22% 42%, 19% 100%, 16% 42%, 13% 100%, 10% 42%, 7% 100%,
+    4% 42%, 0 100%
+  );
+}
+.mm-top {
+  top: 0;
+}
+.mm-bottom {
+  bottom: 0;
+  transform: scaleY(-1);
+}
+.mm-left,
+.mm-right {
+  top: 0;
+  bottom: 0;
+  width: clamp(9px, 1.3vw, 15px);
+  background:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.55) 0 8px, rgba(0, 0, 0, 0) 8px 22px),
+    linear-gradient(90deg, #6c7682 0%, #343a42 38%, #15181d 100%);
+  clip-path: polygon(
+    0 0, 42% 0, 100% 3%, 42% 6%, 100% 9%, 42% 12%, 100% 15%, 42% 18%, 100% 21%, 42% 24%, 100% 27%, 42% 30%,
+    100% 33%, 42% 36%, 100% 39%, 42% 42%, 100% 45%, 42% 48%, 100% 51%, 42% 54%, 100% 57%, 42% 60%, 100% 63%,
+    42% 66%, 100% 69%, 42% 72%, 100% 75%, 42% 78%, 100% 81%, 42% 84%, 100% 87%, 42% 90%, 100% 93%, 42% 96%,
+    100% 99%, 42% 100%, 0 100%
+  );
+}
+.mm-left {
+  left: 0;
+}
+.mm-right {
+  right: 0;
+  transform: scaleX(-1);
+}
+.mm-corner {
+  position: absolute;
+  width: clamp(20px, 3vw, 34px);
+  height: clamp(20px, 3vw, 34px);
+  background: radial-gradient(circle at 35% 30%, #c8d2de 0%, #5b6470 40%, #14171c 78%);
+  clip-path: polygon(0 0, 100% 0, 100% 34%, 68% 34%, 34% 68%, 34% 100%, 0 100%);
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.9);
+}
+.mm-tl {
+  left: 0;
+  top: 0;
+}
+.mm-tr {
+  right: 0;
+  top: 0;
+  transform: scaleX(-1);
+}
+.mm-bl {
+  left: 0;
+  bottom: 0;
+  transform: scaleY(-1);
+}
+.mm-br {
+  right: 0;
+  bottom: 0;
+  transform: scale(-1, -1);
+}
+
+/* ---------------- neon fever side rails ---------------- */
+.fever-rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: clamp(13px, 2.4vw, 26px);
+  overflow: hidden;
+  pointer-events: none;
+}
+.fever-rail-left {
+  left: 0;
+}
+.fever-rail-right {
+  right: 0;
+  transform: scaleX(-1);
+}
+.fever-rail-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: clamp(5px, 0.8vw, 8px);
+  background: linear-gradient(180deg, var(--stage-alt) 0%, var(--stage-main) 30%, var(--stage-core) 50%, var(--stage-main) 70%, var(--stage-alt) 100%);
+  box-shadow: 0 0 14px rgba(var(--stage-rgb), 0.95), 0 0 34px rgba(var(--stage-rgb), 0.6);
+}
+.fever-rail-core {
+  position: absolute;
+  left: 1px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: rgba(255, 255, 255, 0.92);
+  mix-blend-mode: screen;
+  animation: rail-pulse 0.35s ease-in-out infinite alternate;
+}
+.fever-rail-text {
+  position: absolute;
+  left: 2px;
+  top: 0;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-family: var(--font-display);
+  font-size: clamp(9px, 1.35vw, 16px);
+  letter-spacing: 0.2em;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.46);
+  -webkit-text-stroke: 1px rgba(0, 0, 0, 0.4);
+  paint-order: stroke fill;
+  text-shadow: 0 0 10px rgba(var(--stage-rgb), 0.95);
+  animation: rail-scroll 7s linear infinite;
+  will-change: transform;
+}
+@keyframes rail-scroll {
+  from {
+    transform: translateY(-50%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes rail-pulse {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---------------- translucent big ×N combo impact ---------------- */
+.combo-impact-inner {
+  margin-top: 17dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 0.82;
+  opacity: 0;
+  animation: combo-impact-pop 0.9s cubic-bezier(0.16, 0.9, 0.3, 1.15) forwards;
+  will-change: transform, opacity;
+}
+.combo-impact-x {
+  font-family: var(--font-display);
+  font-size: clamp(64px, 17vw, 184px);
+  color: #ffffff;
+  opacity: 0.7;
+  -webkit-text-stroke: 5px var(--stage-main);
+  paint-order: stroke fill;
+  filter: drop-shadow(0 0 28px rgba(var(--stage-rgb), 0.9));
+}
+.combo-impact-name {
+  margin-top: 0.08em;
+  font-family: var(--font-display);
+  font-size: clamp(18px, 4.6vw, 44px);
+  letter-spacing: 0.14em;
+  color: #ffffff;
+  opacity: 0.85;
+  -webkit-text-stroke: 2px rgba(0, 0, 0, 0.55);
+  paint-order: stroke fill;
+  text-shadow: 0 0 16px rgba(var(--stage-rgb), 0.9);
+}
+@keyframes combo-impact-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.35) rotate(-4deg);
+  }
+  14% {
+    opacity: 1;
+    transform: scale(1.14) rotate(1deg);
+  }
+  32% {
+    opacity: 0.78;
+    transform: scale(1) rotate(0);
+  }
+  78% {
+    opacity: 0.6;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.06) translateY(-14px);
+  }
+}
+
+/* ---------------- bottom-center dash cluster ---------------- */
+.dash-speed {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 1px 8px 2px;
+  transform: skewX(-14deg);
+  border-radius: 6px;
+  border: 2.5px solid #090b10;
+  background: linear-gradient(180deg, rgba(14, 18, 28, 0.9), rgba(5, 7, 12, 0.95));
+  box-shadow:
+    0 0 0 2px rgba(255, 255, 255, 0.08),
+    0 0 14px rgba(var(--stage-rgb), 0.6),
+    2px 2px 0 #08080c;
+}
+.dash-speed-num {
+  font-size: clamp(17px, 4.4vw, 30px);
+  color: #ffffff;
+  text-shadow: 0 0 12px rgba(var(--stage-rgb), 0.95);
+  letter-spacing: 0.02em;
+}
+.dash-speed-unit {
+  font-size: clamp(7px, 1.5vw, 11px);
+  font-weight: 900;
+  color: var(--stage-main);
+  letter-spacing: 0.04em;
+}
+.dash-segbar {
+  padding: 3px 4px;
+  border-radius: 5px;
+  background: rgba(5, 7, 12, 0.86);
+  border: 2px solid #090b10;
+  box-shadow: 0 0 10px rgba(var(--stage-rgb), 0.45);
+}
+.dash-seg {
+  display: inline-block;
+  width: clamp(4px, 1vw, 9px);
+  height: clamp(10px, 2.2vw, 16px);
+  transform: skewX(-14deg);
+  border-radius: 2px;
+}
+.dash-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: clamp(7px, 1.7vw, 10px);
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
+}
+.dash-stage-pip {
+  display: inline-block;
+  width: 22px;
+  height: 3px;
+  border-radius: 2px;
+  box-shadow: 0 0 8px var(--stage-main);
+}
+
+/* ---------------- madmax HUD plate swap (stage 5+) ---------------- */
+.hud-madmax [data-testid="hud-left"] > div:first-child {
+  background: linear-gradient(180deg, #454d57 0%, #23272e 55%, #12151a 100%) !important;
+  color: #ffe7c2 !important;
+  border-color: #07090c !important;
+  box-shadow:
+    0 0 0 2px #707b88,
+    3px 3px 0 #000 !important;
+}
+.hud-madmax [data-testid="hud-left"] > div:first-child .bg-\[\#1b1e24\] {
+  background: #07090c !important;
+  border-color: #707b88 !important;
+}
+.hud-madmax [data-testid="combo-badge"] {
+  border-color: #07090c !important;
+  box-shadow:
+    0 0 0 2px #9aa5b2,
+    0 0 18px rgba(var(--stage-rgb), 0.9),
+    3px 3px 0 #000 !important;
+  transform: skewX(-8deg);
+}
+.hud-madmax .hud-score-glow {
+  text-shadow: 0 0 20px rgba(var(--stage-rgb), 0.95) !important;
+}
+

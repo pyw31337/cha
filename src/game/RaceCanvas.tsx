@@ -128,6 +128,47 @@ function PlayerCar() {
       }),
     [],
   );
+  /* v4 다함께 차차차-style plasma booster rays (blue / white / pink) */
+  const boostRayMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#3fb8ff",
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      }),
+    [],
+  );
+  const boostCoreMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#ffffff",
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      }),
+    [],
+  );
+  const boostPinkMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#ff5ad0",
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      }),
+    [],
+  );
+  const boostRays = useRef<THREE.Group>(null);
   const ribbons = useRef<THREE.Group>(null);
 
   useEffect(() => {
@@ -279,10 +320,26 @@ function PlayerCar() {
     // rim light attached to the car
     if (rim.current) {
       const hot = playing && (lvl >= 3 || sim.fever || sportOn || Boolean(sim.stunt));
-      rim.current.intensity = hot ? 6 + (sim.fever ? 8 : 0) + Math.sin(t * 20) * 2 : 0;
+      rim.current.intensity = hot ? 6 + (sim.fever ? 8 : 0) + sim.zeroMix * 6 + Math.sin(t * 20) * 2 : 0;
       rim.current.color.set(
-        sim.stunt || sportOn ? "#39e6ff" : sim.fever ? "#ff4a1a" : lvl >= 6 ? "#ffd23a" : "#ffd24a",
+        sim.stunt || sportOn ? "#39e6ff" : sim.fever ? "#ff4a1a" : lvl >= 6 ? "#ff3a1a" : lvl >= 4 ? "#ff9a3a" : "#ffd24a",
       );
+    }
+
+    // v4 plasma booster rays: sharp blue / white / pink beams trailing along the lane
+    const br = boostRays.current;
+    if (br) {
+      const rayOn =
+        playing && showCar && (sim.boost > 0 || sim.rush > 0 || sim.fever || sportOn || Boolean(sim.stunt) || lvl >= 4);
+      br.visible = rayOn;
+      if (rayOn) {
+        const k = 0.7 + Math.abs(Math.sin(t * 27)) * 0.35 + (sim.boost > 0 || sim.rush > 0 ? 0.3 : 0) + sim.zeroMix * 0.15;
+        boostRayMat.opacity = Math.min(1, 0.55 * k);
+        boostCoreMat.opacity = Math.min(1, 0.75 * k);
+        boostPinkMat.opacity = Math.min(1, 0.42 * k);
+        br.scale.set(1, 1, 0.7 + k * 0.55);
+        br.rotation.z = Math.sin(t * 21) * 0.02;
+      }
     }
 
     // tank barrel recoil + muzzle flash
@@ -391,6 +448,25 @@ function PlayerCar() {
                 <coneGeometry args={[0.44, 5.0, 10]} />
               </mesh>
             </group>
+            {/* v4 plasma booster rays — long sharp blue / white / pink beams */}
+            <group ref={boostRays} visible={false}>
+              {[1, -1].map((side) => (
+                <group key={side}>
+                  <mesh position={[side * 0.44, 0.52, 3.1 + 6.0]} rotation={[Math.PI / 2, 0, 0]} material={boostRayMat}>
+                    <coneGeometry args={[0.3, 12.0, 8]} />
+                  </mesh>
+                  <mesh position={[side * 0.44, 0.52, 3.1 + 4.0]} rotation={[Math.PI / 2, 0, 0]} material={boostCoreMat}>
+                    <coneGeometry args={[0.12, 8.0, 8]} />
+                  </mesh>
+                  <mesh position={[side * 0.98, 0.46, 3.0 + 4.6]} rotation={[Math.PI / 2, 0, side * 0.03]} material={boostRayMat}>
+                    <coneGeometry args={[0.16, 9.2, 6]} />
+                  </mesh>
+                </group>
+              ))}
+              <mesh position={[0, 0.6, 3.1 + 7.0]} rotation={[Math.PI / 2, 0, 0]} material={boostPinkMat}>
+                <coneGeometry args={[0.34, 14.0, 8]} />
+              </mesh>
+            </group>
           </group>
           {/* sports-car event transformation */}
           <group ref={sportWrap} visible={false}>
@@ -473,9 +549,12 @@ function ActorItem({ index }: { index: number }) {
     const a = sim.actors[index];
     const g = root.current;
     if (!a || !g) return;
-    const visible = a.alive && a.z > -110 && a.z < 9;
+    const visible = a.alive && a.z > -238 && a.z < 24;
     g.visible = visible;
     if (!visible) return;
+    /* recycled far away: scale-fade in through the fog and only vanish far behind the camera */
+    const fadeIn = a.fly > 0 ? 1 : THREE.MathUtils.smoothstep(a.z, -106, -66);
+    g.scale.setScalar(Math.max(0.001, fadeIn));
 
     if (a.kind !== infoRef.current?.kind || a.color !== infoRef.current?.color) {
       infoRef.current = { kind: a.kind, color: a.color };
@@ -491,8 +570,9 @@ function ActorItem({ index }: { index: number }) {
     g.position.set(cx, cy + a.y + lift, a.z);
     const yaw = roadYaw(s);
     if (a.fly > 0) {
-      const prog = Math.max(0, 1.45 - a.fly);
-      g.rotation.set(prog * a.flySpin * 0.55, yaw + prog * 1.2, prog * a.flySpin);
+      /* tumbling flight: 3-axis spin that keeps accelerating while airborne */
+      const tFly = Math.max(0, 2.7 - a.fly);
+      g.rotation.set(tFly * a.flySpin * 0.62, yaw + tFly * 1.5, tFly * a.flySpin);
     } else {
       g.rotation.set(0, yaw, 0);
     }
@@ -718,48 +798,6 @@ function SparkParticles() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Turbo speed streaks (3D sides)                                      */
-/* ------------------------------------------------------------------ */
-
-function SpeedStreaks() {
-  const ref = useRef<THREE.InstancedMesh>(null);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-  const count = 32;
-  useFrame(() => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    const on = sim.status === "play" && (sim.boost > 0 || sim.fever || sim.tank > 0 || sim.sport > 0 || Boolean(sim.stunt));
-    mesh.visible = on;
-    if (!on) return;
-    const t = performance.now() / 1000;
-    const cx = roadOffset(sim.distance);
-    const cy = roadLift(sim.distance);
-    const boost = sim.fever || sim.tank > 0 ? 1.4 : sim.sport > 0 || sim.stunt ? 1.5 : 1;
-    const mat = mesh.material as THREE.MeshBasicMaterial;
-    mat.color.set(sim.stunt || sim.sport > 0 ? "#39e6ff" : sim.fever ? "#ff7a2a" : sim.tank > 0 ? "#ffd24a" : "#cfefff");
-    mat.opacity = sim.fever || sim.sport > 0 || sim.stunt ? 0.5 : 0.38;
-    for (let i = 0; i < count; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const k = Math.floor(i / 2);
-      const laneOff = 4.4 + (k % 4) * 1.5;
-      const cycle = ((t * (34 + boost * 30) + k * 13.7) % 90) - 74;
-      dummy.position.set(cx + side * laneOff, cy + 0.6 + (k % 5) * 0.55, cycle);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 2 + boost * 2.5);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-  });
-  return (
-    <instancedMesh ref={ref} args={[undefined, undefined, count]} visible={false} frustumCulled={false}>
-      <boxGeometry args={[0.05, 0.05, 4.4]} />
-      <meshBasicMaterial color="#cfefff" transparent opacity={0.38} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
-    </instancedMesh>
-  );
-}
-
-/* ------------------------------------------------------------------ */
 /* Camera rig — dynamic speed camera                                   */
 /* ------------------------------------------------------------------ */
 
@@ -948,7 +986,6 @@ function Scene() {
       ))}
       <ShellProjectiles />
       <SparkParticles />
-      <SpeedStreaks />
       <Rig />
     </>
   );
@@ -960,6 +997,7 @@ export function RaceCanvas() {
   return (
     <Canvas
       shadows
+      flat
       dpr={coarse ? [1, 1.25] : [1, 1.5]}
       camera={{ position: [0, 6.5, 12], fov: 54, near: 0.1, far: 900 }}
       gl={{ antialias: !coarse, alpha: false, powerPreference: "high-performance", stencil: false }}

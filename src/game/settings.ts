@@ -1,3 +1,5 @@
+import { DEFAULT_DIFFICULTY, isDifficultyId, type DifficultyId } from "@/game/difficulty";
+
 export type Settings = {
   bgm: boolean;
   sfx: boolean;
@@ -6,6 +8,7 @@ export type Settings = {
   sfxVol: number;
   voiceVol: number;
   muted: boolean;
+  difficulty: DifficultyId;
 };
 
 const KEY = "chacha-settings-v2";
@@ -17,6 +20,7 @@ const fallback: Settings = {
   sfxVol: 0.9,
   voiceVol: 0.75,
   muted: false,
+  difficulty: DEFAULT_DIFFICULTY,
 };
 
 function load(): Settings {
@@ -33,6 +37,7 @@ function load(): Settings {
         sfxVol: clamp(parsed.sfxVol, fallback.sfxVol),
         voiceVol: clamp(parsed.voiceVol, fallback.voiceVol),
         muted: parsed.muted === true,
+        difficulty: isDifficultyId(parsed.difficulty) ? parsed.difficulty : DEFAULT_DIFFICULTY,
       };
     }
     // Migrate the single-sound settings of the old 2D build.

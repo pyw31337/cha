@@ -437,22 +437,41 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
           <Box size={[0.03, 0.05, 0.09]} pos={[side * 0.6, 1.85, 0.42]} mat={darkMat} />
         </group>
       ))}
-      {/* signature two-line tail lamps — two thin red LED bars per side + corner wrap */}
+      {/* signature two-line (quad) tail lamps — two crisp red LED bars per side + corner wrap */}
       {[1, -1].map((side) => (
         <group key={side}>
-          <mesh position={[side * 0.56, 1.16, 2.548]} material={brakeMat}>
-            <boxGeometry args={[0.64, 0.055, 0.04]} />
+          {/* dark bezel housing that frames the two lines */}
+          <mesh position={[side * 0.58, 1.115, 2.528]} material={blackGloss}>
+            <boxGeometry args={[0.82, 0.26, 0.06]} />
           </mesh>
-          <mesh position={[side * 0.56, 1.065, 2.552]} material={brakeMat}>
-            <boxGeometry args={[0.64, 0.055, 0.04]} />
+          <mesh position={[side * 0.58, 1.115, 2.556]} material={paint("#3b0d0d", { roughness: 0.4 })}>
+            <boxGeometry args={[0.76, 0.21, 0.03]} />
           </mesh>
-          {/* lit housing behind the bars */}
-          <mesh position={[side * 0.56, 1.112, 2.53]} material={paint("#3b0d0d", { roughness: 0.4 })}>
-            <boxGeometry args={[0.72, 0.22, 0.05]} />
+          {/* upper LED line */}
+          <mesh position={[side * 0.58, 1.172, 2.576]} material={brakeMat}>
+            <boxGeometry args={[0.72, 0.05, 0.03]} />
+          </mesh>
+          {/* lower LED line — separated by a clean dark gap */}
+          <mesh position={[side * 0.58, 1.058, 2.578]} material={brakeMat}>
+            <boxGeometry args={[0.72, 0.05, 0.03]} />
+          </mesh>
+          {/* hot white-red core hairline inside each bar */}
+          <mesh position={[side * 0.58, 1.172, 2.594]} material={lampMat}>
+            <boxGeometry args={[0.68, 0.014, 0.012]} />
+          </mesh>
+          <mesh position={[side * 0.58, 1.058, 2.594]} material={lampMat}>
+            <boxGeometry args={[0.68, 0.014, 0.012]} />
+          </mesh>
+          {/* wrap-around: the two lines continue onto the rear quarter panel */}
+          <mesh position={[side * 0.942, 1.172, 2.4]} material={brakeMat}>
+            <boxGeometry args={[0.03, 0.05, 0.24]} />
+          </mesh>
+          <mesh position={[side * 0.942, 1.058, 2.4]} material={brakeMat}>
+            <boxGeometry args={[0.03, 0.05, 0.24]} />
           </mesh>
           {/* brake glow bloom */}
-          <mesh position={[side * 0.56, 1.112, 2.572]} material={brakeGlowMat}>
-            <planeGeometry args={[0.86, 0.32]} />
+          <mesh position={[side * 0.58, 1.115, 2.6]} material={brakeGlowMat}>
+            <planeGeometry args={[0.98, 0.4]} />
           </mesh>
           {/* horizontal chrome tailgate trim */}
           <Box size={[0.5, 0.03, 0.025]} pos={[side * 0.52, 0.86, 2.562]} mat={chromeMat} />
@@ -565,19 +584,45 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
       <mesh position={[0, 1.13, -2.24]} rotation={[-1.25, 0, 0]} material={chromeMat}>
         <cylinderGeometry args={[0.045, 0.045, 0.02, 4]} />
       </mesh>
-      {/* two-line head lamps */}
+      {/* two-line (quad) LED head lamps — thin crisp white lines in a dark bezel + fender signature */}
       {[1, -1].map((side) => (
         <group key={side}>
-          <Box size={[0.5, 0.19, 0.04]} pos={[side * 0.75, 0.95, -2.552]} mat={blackGloss} />
-          <mesh position={[side * 0.75, 0.975, -2.577]} rotation={[0, Math.PI, 0]} material={lampMat}>
-            <planeGeometry args={[0.42, 0.045]} />
+          {/* dark housing */}
+          <Box size={[0.56, 0.24, 0.05]} pos={[side * 0.74, 0.955, -2.548]} mat={blackGloss} />
+          <Box size={[0.5, 0.18, 0.02]} pos={[side * 0.74, 0.955, -2.572]} mat={paint("#0b0d11", { roughness: 0.3 })} />
+          {/* upper + lower LED line (thin, sharp) */}
+          <mesh position={[side * 0.74, 0.992, -2.586]} rotation={[0, Math.PI, 0]} material={lampMat}>
+            <planeGeometry args={[0.46, 0.034]} />
           </mesh>
-          <mesh position={[side * 0.75, 0.925, -2.579]} rotation={[0, Math.PI, 0]} material={lampMat}>
-            <planeGeometry args={[0.42, 0.04]} />
+          <mesh position={[side * 0.74, 0.918, -2.586]} rotation={[0, Math.PI, 0]} material={lampMat}>
+            <planeGeometry args={[0.46, 0.032]} />
           </mesh>
-          <mesh position={[side * 0.958, 0.975, -2.36]} rotation={[0, side > 0 ? -Math.PI / 2 : Math.PI / 2, 0]} material={lampMat}>
-            <planeGeometry args={[0.18, 0.045]} />
+          {/* outer corner tip that wraps around the fender */}
+          <mesh position={[side * 0.952, 0.992, -2.5]} rotation={[0, side > 0 ? -Math.PI / 2 : Math.PI / 2, 0]} material={lampMat}>
+            <planeGeometry args={[0.12, 0.032]} />
           </mesh>
+          <mesh position={[side * 0.952, 0.918, -2.5]} rotation={[0, side > 0 ? -Math.PI / 2 : Math.PI / 2, 0]} material={lampMat}>
+            <planeGeometry args={[0.12, 0.03]} />
+          </mesh>
+          {/* two-line side signature repeater running back along the front fender */}
+          <mesh position={[side * 0.958, 0.992, -2.31]} rotation={[0, side > 0 ? -Math.PI / 2 : Math.PI / 2, 0]} material={lampMat}>
+            <planeGeometry args={[0.34, 0.032]} />
+          </mesh>
+          <mesh position={[side * 0.958, 0.922, -2.31]} rotation={[0, side > 0 ? -Math.PI / 2 : Math.PI / 2, 0]} material={lampMat}>
+            <planeGeometry args={[0.34, 0.03]} />
+          </mesh>
+          {/* soft lamp bloom */}
+          <sprite position={[side * 0.74, 0.955, -2.64]} scale={[1.15, 0.72, 1]}>
+            <spriteMaterial
+              map={softGlowTexture()}
+              color="#fff4cf"
+              transparent
+              opacity={0.34}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </sprite>
         </group>
       ))}
       {/* lower air intakes + chrome lip */}

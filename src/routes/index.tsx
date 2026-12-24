@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { createFileRoute } from "@tanstack/react-router";
 import { RaceCanvas } from "@/game/RaceCanvas";
 import { InkOverlay } from "@/game/InkOverlay";
+import { ComboImpact, DashCluster, SideRails, StageFrame } from "@/game/StageFx";
+import { DIFFICULTIES, DIFFICULTY_ORDER, stagePalette } from "@/game/difficulty";
 import { getAudioDebug, playPreview, unlockAudio } from "@/game/audio";
 import { pub } from "@/game/publicUrl";
 import { CANNON_COOLDOWN, KM, installControls, sim } from "@/game/sim";
@@ -150,7 +152,6 @@ function Home() {
   }
 
   const kmLabel = hud.km >= 10 ? `${Math.round(hud.km)} km` : `${hud.km.toFixed(2)} km`;
-  const kmh = Math.round(hud.speed * 3.6);
   const fuelColor = hud.fuel > 50 ? "#7dff4a" : hud.fuel > 25 ? "#ffe14a" : "#ff4a3a";
   const fuelColor2 = hud.fuel > 50 ? "#2fd06a" : hud.fuel > 25 ? "#ff9a1a" : "#b3120a";
   const fuelLow = hud.fuel <= 25;
@@ -161,6 +162,13 @@ function Home() {
   const sportOn = hud.sport > 0 && !tankOn;
   const sportLow = sportOn && hud.sport <= 1.5;
   const cannonReady = hud.cannonCool <= 0;
+  /* v4 combo stage (0 = bright coast → 7 = zero zone / hyper) */
+  const stage = Math.min(7, Math.max(0, hud.stage || Math.min(7, hud.combo)));
+  const pal = stagePalette(stage);
+  const madmax = stage >= 5;
+  const comboDark = stage >= 4;
+  const comboTimeFrac = hud.combo > 0 ? Math.max(0, Math.min(1, hud.comboLeft / Math.max(0.01, hud.comboTimerMax))) : 0;
+  const diff = DIFFICULTIES[settings.difficulty] ?? DIFFICULTIES.normal;
 
   /* ---------------- swipe handling ---------------- */
   const swipe = useRef<{ id: number; x: number; y: number; used: boolean } | null>(null);
@@ -201,6 +209,12 @@ function Home() {
 
       {/* ink splatter / shockwave / fever flame canvas */}
       {hud.phase !== "menu" ? <InkOverlay /> : null}
+      {/* v4: combo stage transformation — flames, madmax steel frame, zero zone core */}
+      {hud.phase === "play" ? <StageFrame stage={stage} /> : null}
+      {hud.phase === "play" ? <SideRails stage={stage} combo={hud.combo} /> : null}
+      {hud.phase === "play" && hud.callout && hud.calloutKind === "combo" ? (
+        <ComboImpact key={`impact-${hud.calloutId}`} combo={hud.combo} name={hud.comboName} />
+      ) : null}
 
       {/* turbo speed lines + flash + low fuel vignette + fever border */}
       {hud.phase === "play" && hud.boosting ? <div className="speedlines pointer-events-none absolute inset-0 z-[5]" /> : null}
@@ -219,7 +233,12 @@ function Home() {
 
       {/* ============================= IN-GAME HUD ============================= */}
       {hud.phase === "play" ? (
-        <div data-testid="hud" className="pointer-events-none absolute inset-0 z-20">
+        <div
+          data-testid="hud"
+          data-stage={stage}
+          className={`pointer-events-none absolute inset-0 z-20 ${madmax ? "hud-madmax" : ""}`}
+          style={{ ["--stage-main" as string]: pal.main, ["--stage-alt" as string]: pal.alt, ["--stage-rgb" as string]: pal.rgb } as React.CSSProperties}
+        >
           <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-black/55 via-black/15 to-transparent" />
 
           {/* ------------- top bar: left fuel/coins · center score · right speed ------------- */}
@@ -255,7 +274,7 @@ function Home() {
 
             {/* CENTER: big score + combo badge + fever gauge + checkpoint progress */}
             <div className="flex min-w-0 flex-1 flex-col items-center">
-              <p data-testid="hud-score" className="font-display text-[clamp(24px,7vw,54px)] leading-none text-white" style={strokeStyle}>
+              <p data-testid="hud-score" className="hud-score-glow font-display text-[clamp(24px,7vw,54px)] leading-none text-white" style={strokeStyle}>
                 {hud.score.toLocaleString()}
               </p>
               <p className="mt-0.5 text-[9px] leading-none font-black text-white/90 sm:text-[11px]" style={{ textShadow: "0 1px 2px #000" }}>
@@ -266,14 +285,43 @@ function Home() {
                 <div
                   key={hud.combo}
                   data-testid="combo-badge"
-                  className={`combo-badge mt-1 flex items-center gap-1 rounded-full border-[3px] border-[#111] px-2 leading-none shadow-[3px_3px_0_#111] sm:px-3 ${
-                    comboBadgeClass(hud.combo)
+                  data-grade={Math.min(7, hud.combo)}
+                  className={`combo-badge mt-1 flex flex-col gap-0.5 rounded-full border-[3px] border-[#111] px-2 leading-none shadow-[3px_3px_0_#111] sm:px-3 ${
+                    comboDark ? "" : comboBadgeClass(hud.combo)
                   }`}
+                  style={
+                    comboDark
+                      ? {
+                          background: `linear-gradient(90deg, ${pal.main}, ${pal.alt})`,
+                        }
+                      : undefined
+                  }
                 >
-                  <span className="font-display text-[clamp(14px,4.2vw,24px)] text-[#14181d]" style={{ textShadow: "2px 2px 0 #fff6a8" }}>
-                    {hud.comboName}
+                  <span className="flex items-center gap-1">
+                    <span
+                      className="font-display text-[clamp(14px,4.2vw,24px)]"
+                      style={{
+                        color: comboDark ? "#ffffff" : "#14181d",
+                        textShadow: comboDark ? "2px 2px 0 rgba(0,0,0,0.6)" : "2px 2px 0 #fff6a8",
+                      }}
+                    >
+                      {hud.comboName}
+                    </span>
+                    <span
+                      className="font-display text-[clamp(16px,4.6vw,26px)]"
+                      style={{ color: comboDark ? "#fff6c8" : "#e10600" }}
+                    >
+                      ×{hud.combo}
+                    </span>
                   </span>
-                  <span className="font-display text-[clamp(16px,4.6vw,26px)] text-[#e10600]">×{hud.combo}</span>
+                  {/* combo window drain bar (shorter on higher difficulty) */}
+                  <span className="block h-[4px] w-full overflow-hidden rounded-full bg-black/55" aria-hidden="true">
+                    <span
+                      data-testid="combo-timer"
+                      className="block h-full rounded-full transition-[width] duration-100"
+                      style={{ width: `${comboTimeFrac * 100}%`, background: comboDark ? "#ffffff" : "#e10600" }}
+                    />
+                  </span>
                 </div>
               ) : null}
 
@@ -387,9 +435,8 @@ function Home() {
                   <UiArt file="btn-settings.png" alt="설정" className="h-full w-full object-contain" fallback="⚙" />
                 </IconButton>
               </div>
-              <p className="font-display text-[clamp(20px,5.8vw,38px)] leading-none text-white" style={strokeStyle}>
-                {kmh}
-                <span className="ml-0.5 text-[9px] font-bold sm:text-xs">km/h</span>
+              <p data-testid="hud-difficulty" className="ink-chip mt-0.5 rounded-full bg-[#14181d]/80 px-2 py-0.5 text-[9px] leading-none font-black text-[#ffe14a] sm:text-[10px]">
+                {diff.emoji} {diff.label}
               </p>
               {hud.slip ? (
                 <p className="ink-chip rounded-full bg-[#39e6ff] px-2 py-0.5 text-[9px] leading-none font-black text-[#0b2a3d] sm:text-[10px]">
@@ -399,8 +446,19 @@ function Home() {
             </div>
           </div>
 
-          {/* ---------------- callout (comic balloon for 5+ combos) ---------------- */}
-          {hud.callout ? (
+          {/* bottom-center dash cluster: slanted digital km/h + segmented fuel/fever */}
+          <DashCluster
+            fuel={hud.fuel}
+            fever={hud.fever}
+            feverGauge={hud.feverGauge}
+            feverLeft={hud.feverLeft}
+            feverMax={hud.feverMax}
+            speed={hud.speed}
+            stage={stage}
+          />
+
+          {/* ---------------- callout (combo grades are shown by the big ×N ComboImpact layer) ---------------- */}
+          {hud.callout && !(hud.calloutKind === "combo" && hud.callout === hud.comboName) ? (
             hud.calloutKind === "combo" && hud.combo >= 5 ? (
               <div
                 key={hud.calloutId}
@@ -692,6 +750,7 @@ function Home() {
               </IconButton>
               <IconButton
                 label="설정"
+                testId="settings-button-title"
                 onClick={() => {
                   unlockAudio();
                   setSettingsOn(true);
@@ -702,9 +761,6 @@ function Home() {
             </div>
           </div>
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#081226] via-[#081226]/40 to-transparent" />
-          {/* ink splat decorations */}
-          <div className="ink-splat pointer-events-none absolute top-[6%] -left-10 h-36 w-36 opacity-80" />
-          <div className="ink-splat-neon pointer-events-none absolute top-[12%] -right-8 h-28 w-28 opacity-70" />
 
           <div className="relative mx-auto w-full max-w-lg px-3 pb-[max(14px,env(safe-area-inset-bottom))] sm:px-5">
             <div className="text-center">
@@ -725,6 +781,9 @@ function Home() {
                 <span className="ink-chip rounded-full bg-[#ffe14a] px-2.5 py-0.5 text-[#14181d]">🏆 최고 {garage.best.toLocaleString()}</span>
                 <span className="ink-chip flex items-center gap-1 rounded-full bg-[#fff8ea] px-2.5 py-0.5 text-[#14181d]">
                   <CoinIcon /> {garage.wallet}
+                </span>
+                <span data-testid="title-difficulty" className="ink-chip rounded-full bg-[#14181d] px-2.5 py-0.5 text-[#7fe9ff]">
+                  {diff.emoji} 난이도 {diff.label}
                 </span>
                 <button
                   type="button"
@@ -842,6 +901,35 @@ function Home() {
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              <p className="mb-1 text-[10px] font-black tracking-widest text-[#7b7066]">🎚 난이도</p>
+              <div className="grid grid-cols-2 gap-1.5" data-testid="difficulty-options">
+                {DIFFICULTY_ORDER.map((id) => {
+                  const d = DIFFICULTIES[id];
+                  const on = settings.difficulty === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      data-testid={`difficulty-${id}`}
+                      aria-pressed={on}
+                      onClick={() => patchSettings({ difficulty: id })}
+                      className={`rounded-2xl border-[2.5px] px-2 py-1.5 text-left transition-transform active:translate-y-[2px] ${
+                        on
+                          ? "scale-[1.02] border-[#111] bg-[#ffd000] text-[#14181d] shadow-[2px_2px_0_#111]"
+                          : "border-[#cfc4b2] bg-white/70 text-[#4a4239]"
+                      }`}
+                    >
+                      <span className="block font-display text-[18px] leading-none">
+                        {d.emoji} {d.label}
+                      </span>
+                      <span className="mt-0.5 block text-[10px] leading-tight font-bold opacity-80">{d.short}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[10px] leading-snug font-bold text-[#7b7066]">
+                난이도별로 트래픽 밀도·속도, 콤보 유지 시간, 근접 판정 폭, 연료 소모, 차선 변경 속도, 점수 배율이 달라져요. (쉬움 ×0.8 · 보통 ×1.0 · 어려움 ×1.3 · 지옥 ×1.7)
+              </p>
               <ToggleRow label="🔇 전체 음소거" testId="toggle-muted" checked={settings.muted} onChange={(v) => patchSettings({ muted: v })} />
               <p className="mt-3 mb-1 text-[10px] font-black tracking-widest text-[#7b7066]">🔊 개별 볼륨 (0~100%)</p>
 
@@ -969,11 +1057,12 @@ function calloutClass(kind: string, combo: number) {
   return "text-[clamp(20px,6vw,40px)] text-[#7fdcff]";
 }
 
-function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+function IconButton({ label, onClick, children, testId }: { label: string; onClick: () => void; children: ReactNode; testId?: string }) {
   return (
     <button
       type="button"
       aria-label={label}
+      data-testid={testId}
       className="flex size-9 items-center justify-center rounded-full transition-transform duration-75 hover:brightness-110 active:scale-90 sm:size-11"
       onClick={onClick}
     >
