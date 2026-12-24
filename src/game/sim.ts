@@ -1,4 +1,4 @@
-import { blip, playCrash, setEngine } from "@/game/audio";
+import { playBoost, playCheckpoint, playCoin, playCrash, playFuel, playJump, playPass, playSkid, playStripe, playTire, playTurbo, setEngine } from "@/game/audio";
 import { useHud, type Floater, type Phase } from "@/game/store";
 
 export const LANE_W = 2.45;
@@ -168,7 +168,7 @@ export class Sim {
     if (this.boost > 0) this.boost -= dt;
     if (this.rush > 0) this.rush -= dt;
     if (this.turboLock > 0) this.turboLock -= dt;
-    setEngine(this.speed, true);
+    setEngine(this.speed, true, this.boost > 0 || this.rush > 0 || this.slip);
     this.tryTurbo();
 
     const steer = this.driftT > 0 ? 0 : this.readSteer();
@@ -180,9 +180,11 @@ export class Sim {
     else if (this.driftT <= 0 && steer > 0.4 && this.lane > -2) {
       this.lane -= 1;
       this.laneCooldown = 0.13;
+      playTire();
     } else if (this.driftT <= 0 && steer < -0.4 && this.lane < 2) {
       this.lane += 1;
       this.laneCooldown = 0.13;
+      playTire();
     }
 
     const targetX = this.lane * LANE_W;
@@ -195,7 +197,7 @@ export class Sim {
     const jumpDown = this.keys.has("Space") || this.keys.has("ArrowUp") || this.keys.has("KeyW");
     if (jumpDown && !this.jumpHeld && this.y <= 0.08) {
       this.vy = 8.2;
-      blip(620, 0.05, "square", 0.03);
+      playJump();
     }
     this.jumpHeld = jumpDown;
     this.vy -= 22 * dt;
@@ -247,7 +249,7 @@ export class Sim {
       this.points += 600;
       this.floater("600", 0);
       this.popCallout("체크포인트");
-      blip(880, 0.1, "square", 0.04);
+      playCheckpoint();
       this.nextCp += 420;
     }
 
@@ -281,7 +283,7 @@ export class Sim {
     this.speed = Math.max(this.speed, 38);
     this.floater("TURBO", 0);
     this.burst(this.x, 0.6, 0.4);
-    blip(220, 0.12, "sawtooth", 0.05);
+    playTurbo();
   }
 
   private readSteer() {
@@ -302,7 +304,7 @@ export class Sim {
       this.gold += 1;
       this.points += 10;
       this.floater("10", (actor.lane / 2) * 0.4);
-      blip(980, 0.04, "square", 0.03);
+      playCoin();
       return;
     }
     if (actor.kind === "fuel") {
@@ -311,7 +313,7 @@ export class Sim {
       this.fuel = Math.min(100, this.fuel + 28);
       this.floater("연료", 0);
       this.burst(this.x, 0.7, 0);
-      blip(760, 0.07, "square", 0.04);
+      playFuel();
       return;
     }
     if (actor.kind === "box") {
@@ -326,7 +328,7 @@ export class Sim {
         this.popCallout("부스터");
       }
       this.burst(this.x, 0.9, 0);
-      blip(180, 0.14, "sawtooth", 0.045);
+      playBoost();
       return;
     }
     if (actor.kind === "stripe") {
@@ -334,7 +336,7 @@ export class Sim {
       actor.alive = false;
       this.rush = Math.max(this.rush, 2.1);
       this.floater("가속", 0);
-      blip(540, 0.06, "square", 0.03);
+      playStripe();
       return;
     }
     if (actor.kind === "oil") {
@@ -343,6 +345,7 @@ export class Sim {
       this.driftT = 0.55;
       this.driftDir = Math.random() < 0.5 ? -1 : 1;
       this.floater("미끄러짐", 0);
+      playSkid();
       return;
     }
 
@@ -371,7 +374,6 @@ export class Sim {
     this.burst(this.x, 0.5, 0);
     this.popCallout("충돌");
     playCrash();
-    blip(90, 0.16, "sawtooth", 0.05);
     if (this.fuel <= 0) this.gameOver();
   }
 
@@ -383,7 +385,7 @@ export class Sim {
     this.passes += 1;
     this.floater(String(pts), (actor.lane / 2) * 0.45);
     this.burst(actor.lane * LANE_W, 0.8, actor.z);
-    blip(700, 0.05, "square", 0.035);
+    playPass();
   }
 
   private awardPass(actor: Actor) {
@@ -532,7 +534,6 @@ export class Sim {
         /* ignore quota */
       }
     }
-    blip(70, 0.28, "sawtooth", 0.05);
     setEngine(0, false);
     this.pushHud(true);
   }

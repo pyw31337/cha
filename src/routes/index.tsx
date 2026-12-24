@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { RaceCanvas } from "@/game/RaceCanvas";
-import { unlockAudio, playJump, playTurbo } from "@/game/audio";
+import { unlockAudio } from "@/game/audio";
 import { getSettings, updateSettings, type Settings } from "@/game/settings";
 import { pub } from "@/game/publicUrl";
 import { sim, installControls } from "@/game/sim";
@@ -185,7 +185,6 @@ function Home() {
                   event.preventDefault();
                   event.stopPropagation();
                   sim.wantTurbo = true;
-                  playTurbo();
                 }}
               >
                 <img src={pub("/sprites/turbo.png")} alt="" className="size-full object-cover" />
@@ -220,7 +219,6 @@ function Home() {
                   event.stopPropagation();
                   event.currentTarget.setPointerCapture(event.pointerId);
                   holdKey("Space", true);
-                  playJump();
                 }}
                 onPointerUp={() => holdKey("Space", false)}
                 onPointerCancel={() => holdKey("Space", false)}
