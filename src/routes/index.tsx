@@ -322,7 +322,7 @@ function Home() {
       {hud.phase !== "play" ? (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#16324f]/55 p-5">
           <div className="w-full max-w-sm rounded-2xl border-4 border-[#111] bg-[#fff8ea] p-5 text-center text-[#1a1c1f]">
-            <p className="font-display text-4xl leading-none text-[#e10600]">박서준 차차차</p>
+            <img src={pub("/sprites/title.png")} alt="박서준 차차차" className="mx-auto h-40 w-auto" />
             <p className="mt-2 text-sm leading-relaxed">
               {hud.phase === "over"
                 ? "연료가 바닥났다."

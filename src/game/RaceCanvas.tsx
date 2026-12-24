@@ -122,14 +122,12 @@ const HIT_FX = [pub("/sprites/fx-hit-1.png"), pub("/sprites/fx-hit-2.png"), pub(
 const DUST_FX = [pub("/sprites/fx-dust-1.png"), pub("/sprites/fx-dust-2.png"), pub("/sprites/fx-dust-3.png")];
 
 function fxMaterial(url: string) {
-  const map = new THREE.TextureLoader().load(url);
-  map.colorSpace = THREE.SRGBColorSpace;
   return new THREE.MeshBasicMaterial({
-    map,
+    map: getTexture(url),
     transparent: true,
     depthWrite: false,
     alphaTest: 0.04,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
     blending: THREE.CustomBlending,
     blendEquation: THREE.AddEquation,
     blendSrc: THREE.DstColorFactor,
@@ -137,39 +135,27 @@ function fxMaterial(url: string) {
     toneMapped: false,
   });
 }
+const textures = new Map<string, THREE.Texture>();
+
+function getTexture(url: string) {
+  let map = textures.get(url);
+  if (!map) {
+    map = new THREE.TextureLoader().load(url);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 1;
+    textures.set(url, map);
+  }
+  return map;
+}
+
 function spriteMaterial(url: string) {
-  const map = new THREE.TextureLoader().load(url);
-  map.colorSpace = THREE.SRGBColorSpace;
   return new THREE.MeshBasicMaterial({
-    map,
+    map: getTexture(url),
     transparent: true,
     depthWrite: false,
     alphaTest: 0.28,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
     toneMapped: false,
-  });
-}
-
-function applyAngle(mats: THREE.MeshBasicMaterial[], frame: number) {
-  const max = Math.max(0, mats.length - 1);
-  const f = THREE.MathUtils.clamp(frame, 0, max);
-  const i0 = Math.min(max, Math.floor(f));
-  const i1 = Math.min(max, i0 + 1);
-  const frac = f - i0;
-  mats.forEach((mat, index) => {
-    let opacity = 0;
-    if (index === i0) opacity = 1 - frac;
-    if (index === i1) opacity = Math.max(opacity, frac);
-    mat.opacity = opacity;
-  });
-}
-
-function makeAngleSet(urls: string[]) {
-  const mid = Math.floor((urls.length - 1) / 2);
-  return urls.map((url, index) => {
-    const mat = spriteMaterial(url);
-    mat.opacity = index === mid ? 1 : 0;
-    return mat;
   });
 }
 
@@ -194,27 +180,6 @@ function standOnRoad(object: THREE.Object3D, camera: THREE.Camera, roll = 0) {
   object.rotation.set(0, Math.atan2(dx, dz), roll);
 }
 
-function paintFrames(mats: THREE.MeshBasicMaterial[], frame: number, loop: boolean) {
-  const count = mats.length;
-  const wrapped = loop ? ((frame % count) + count) % count : Math.min(frame, count);
-  if (!loop && frame >= count) {
-    mats.forEach((mat) => {
-      mat.opacity = 0;
-    });
-    return false;
-  }
-  const i0 = Math.floor(wrapped);
-  const frac = wrapped - i0;
-  const i1 = loop ? (i0 + 1) % count : Math.min(count - 1, i0 + 1);
-  mats.forEach((mat, index) => {
-    let opacity = 0;
-    if (index === i0) opacity += 1 - frac;
-    if (index === i1) opacity += frac;
-    mat.opacity = opacity;
-  });
-  return true;
-}
-
 function FxLoop({
   urls,
   active,
@@ -228,29 +193,26 @@ function FxLoop({
   size: [number, number];
   position?: [number, number, number];
 }) {
-  const mats = useMemo(() => urls.map(fxMaterial), [urls]);
+  const mat = useMemo(() => fxMaterial(urls[0]), [urls]);
   const clock = useRef(0);
+  const mesh = useRef<THREE.Mesh>(null);
   useFrame((_, delta) => {
+    const node = mesh.current;
+    if (!node) return;
     if (!active()) {
-      mats.forEach((mat) => {
-        mat.opacity = 0;
-      });
+      node.visible = false;
       return;
     }
+    node.visible = true;
     clock.current += Math.min(delta, 0.05) * fps;
-    paintFrames(mats, clock.current, true);
-    mats.forEach((mat) => {
-      mat.opacity *= 0.42;
-    });
+    const map = getTexture(urls[Math.floor(clock.current) % urls.length]);
+    if (mat.map !== map) mat.map = map;
+    mat.opacity = 0.42;
   });
   return (
-    <group position={position}>
-      {mats.map((mat, index) => (
-        <mesh key={urls[index]} material={mat} renderOrder={1}>
-          <planeGeometry args={size} />
-        </mesh>
-      ))}
-    </group>
+    <mesh ref={mesh} position={position} material={mat} visible={false} renderOrder={1}>
+      <planeGeometry args={size} />
+    </mesh>
   );
 }
 
@@ -265,38 +227,33 @@ function FxBurst({
   fps: number;
   size: [number, number];
 }) {
-  const mats = useMemo(() => urls.map(fxMaterial), [urls]);
+  const mat = useMemo(() => fxMaterial(urls[0]), [urls]);
   const seen = useRef(pulse.current);
   const clock = useRef(0);
-  const playing = useRef(false);
+  const mesh = useRef<THREE.Mesh>(null);
   useFrame((_, delta) => {
+    const node = mesh.current;
+    if (!node) return;
     if (pulse.current !== seen.current) {
       seen.current = pulse.current;
       clock.current = 0;
-      playing.current = true;
+      node.visible = true;
     }
-    if (!playing.current) {
-      mats.forEach((mat) => {
-        mat.opacity = 0;
-      });
+    if (!node.visible) return;
+    clock.current += Math.min(delta, 0.05) * fps;
+    const frame = Math.floor(clock.current);
+    if (frame >= urls.length) {
+      node.visible = false;
       return;
     }
-    clock.current += Math.min(delta, 0.05) * fps;
-    playing.current = paintFrames(mats, clock.current, false);
-    if (playing.current) {
-      mats.forEach((mat) => {
-        mat.opacity *= 0.5;
-      });
-    }
+    const map = getTexture(urls[frame]);
+    if (mat.map !== map) mat.map = map;
+    mat.opacity = 0.5;
   });
   return (
-    <group>
-      {mats.map((mat, index) => (
-        <mesh key={urls[index]} material={mat} renderOrder={4}>
-          <planeGeometry args={size} />
-        </mesh>
-      ))}
-    </group>
+    <mesh ref={mesh} material={mat} visible={false} renderOrder={4}>
+      <planeGeometry args={size} />
+    </mesh>
   );
 }
 
@@ -398,87 +355,61 @@ function BoostStreak() {
   );
 }
 
-function AnglePlanes({
-  mats,
-  size,
-  position = [0, 0, 0],
-}: {
-  mats: THREE.MeshBasicMaterial[];
-  size: [number, number];
-  position?: [number, number, number];
-}) {
-  return (
-    <group position={position}>
-      {mats.map((mat, index) => (
-        <mesh key={index} material={mat} renderOrder={2}>
-          <planeGeometry args={size} />
-        </mesh>
-      ))}
-    </group>
-  );
-}
+const FACE_SIZE: Record<string, [number, number]> = {
+  car: [2.3, 2.3],
+  truck: [2.25, 2.7],
+  barrier: [1.7, 1.35],
+  fuel: [0.85, 0.85],
+  coin: [0.7, 0.7],
+  box: [0.82, 0.82],
+};
 
-function showAngle(mats: THREE.MeshBasicMaterial[], show: boolean, frame: number) {
-  if (!show) {
-    mats.forEach((mat) => {
-      mat.opacity = 0;
-    });
-    return;
-  }
-  applyAngle(mats, frame);
+function faceUrls(kind: string, color: number) {
+  if (kind === "car") return TRAFFIC_SETS[color % TRAFFIC_SETS.length];
+  if (kind === "truck") return TRUCK_ANGLES;
+  if (kind === "barrier") return BARRIER_ANGLES;
+  if (kind === "fuel") return FUEL_ANGLES;
+  if (kind === "coin") return COIN_ANGLES;
+  if (kind === "box") return BOX_ANGLES;
+  return null;
 }
 
 function Actor({ index }: { index: number }) {
   const root = useRef<THREE.Group>(null);
-  const face = useRef<THREE.Group>(null);
+  const face = useRef<THREE.Mesh>(null);
   const stripe = useRef<THREE.Group>(null);
   const oil = useRef<THREE.Group>(null);
   const camera = useThree((state) => state.camera);
-  const carSets = useMemo(() => TRAFFIC_SETS.map((urls) => makeAngleSet(urls)), []);
-  const truckSet = useMemo(() => makeAngleSet(TRUCK_ANGLES), []);
-  const barrierSet = useMemo(() => makeAngleSet(BARRIER_ANGLES), []);
-  const fuelSet = useMemo(() => makeAngleSet(FUEL_ANGLES), []);
-  const coinSet = useMemo(() => makeAngleSet(COIN_ANGLES), []);
-  const boxSet = useMemo(() => makeAngleSet(BOX_ANGLES), []);
+  const mat = useMemo(() => spriteMaterial(TRAFFIC_SETS[0][1]), []);
 
   useFrame(() => {
     const actor = sim.actors[index];
     const group = root.current;
-    if (!actor || !group) return;
-    group.visible = actor.alive && actor.z < 8 && actor.z > -90;
+    const card = face.current;
+    if (!actor || !group || !card) return;
+    group.visible = actor.alive && actor.z < 6 && actor.z > -72;
     if (!group.visible) return;
     group.position.set(actor.lane * LANE_W, 0, actor.z);
-    group.rotation.y = 0;
-    if (face.current) {
-      face.current.visible = actor.kind !== "stripe" && actor.kind !== "oil";
-      const tumble = actor.flip > 0 ? (1 - actor.flip / 0.72) * Math.PI * 2 : 0;
-      face.current.rotation.set(0, 0, tumble);
-    }
-    const frame = yawFrame(group.position.x, group.position.z, camera.position, 3);
-    carSets.forEach((mats, color) => {
-      showAngle(mats, actor.kind === "car" && actor.color % carSets.length === color, frame);
-    });
-    showAngle(truckSet, actor.kind === "truck", frame);
-    showAngle(barrierSet, actor.kind === "barrier", frame);
-    showAngle(fuelSet, actor.kind === "fuel", frame);
-    showAngle(coinSet, actor.kind === "coin", frame);
-    showAngle(boxSet, actor.kind === "box", frame);
+    const urls = faceUrls(actor.kind, actor.color);
+    card.visible = urls !== null;
     if (stripe.current) stripe.current.visible = actor.kind === "stripe";
     if (oil.current) oil.current.visible = actor.kind === "oil";
+    if (!urls) return;
+    const tumble = actor.flip > 0 ? (1 - actor.flip / 0.72) * Math.PI * 2 : 0;
+    card.rotation.z = tumble;
+    const frame = Math.round(yawFrame(group.position.x, group.position.z, camera.position, urls.length));
+    const map = getTexture(urls[frame]);
+    if (mat.map !== map) mat.map = map;
+    const size = FACE_SIZE[actor.kind] ?? [2, 2];
+    card.scale.set(size[0], size[1], 1);
+    card.position.y = actor.kind === "truck" ? 1.3 : 1.12;
   });
 
   return (
     <group ref={root} visible={false}>
-      <group ref={face} position={[0, 1.12, 0]}>
-        {carSets.map((mats, color) => (
-          <AnglePlanes key={color} mats={mats} size={[2.3, 2.3]} />
-        ))}
-        <AnglePlanes mats={truckSet} size={[2.25, 2.7]} position={[0, 0.18, 0]} />
-        <AnglePlanes mats={barrierSet} size={[1.7, 1.35]} />
-        <AnglePlanes mats={fuelSet} size={[0.85, 0.85]} />
-        <AnglePlanes mats={coinSet} size={[0.7, 0.7]} />
-        <AnglePlanes mats={boxSet} size={[0.82, 0.82]} />
-      </group>
+      <mesh ref={face} material={mat} visible={false} renderOrder={2}>
+        <planeGeometry args={[1, 1]} />
+      </mesh>
       <group ref={stripe} visible={false}>
         <Block args={[1.5, 0.04, 0.28]} position={[0, 0.05, 0.7]} color="#ffe14a" shell={false} />
         <Block args={[1.5, 0.04, 0.28]} position={[0, 0.05, 0]} color="#ffe14a" shell={false} />
@@ -544,7 +475,7 @@ function Dashes() {
   const ref = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
   const lines = 4;
-  const rows = 52;
+  const rows = 28;
   const count = lines * rows;
   useFrame(() => {
     const mesh = ref.current;
@@ -574,7 +505,7 @@ function Dashes() {
 function SpeedStreaks() {
   const ref = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
-  const count = 40;
+  const count = 18;
   useFrame(() => {
     const mesh = ref.current;
     if (!mesh) return;
@@ -616,17 +547,7 @@ function Ribbon({
   size: [number, number];
   z0?: number;
 }) {
-  const sets = useMemo(
-    () =>
-      Array.from({ length: count }, () =>
-        urls.map((url, index) => {
-          const mat = spriteMaterial(url);
-          mat.opacity = index === 0 ? 1 : 0;
-          return mat;
-        }),
-      ),
-    [urls, count],
-  );
+  const mats = useMemo(() => Array.from({ length: count }, () => spriteMaterial(urls[0])), [urls, count]);
   const ref = useRef<THREE.Group>(null);
   const camera = useThree((state) => state.camera);
   useFrame(() => {
@@ -635,24 +556,23 @@ function Ribbon({
     const shift = sim.scroll % spacing;
     group.children.forEach((child, index) => {
       const z = z0 - index * spacing + shift;
+      const far = camera.position.z - z;
+      child.visible = far > -6 && far < 48;
+      if (!child.visible) return;
       child.position.set(x, y, z);
-      const dx = camera.position.x - x;
-      const dz = camera.position.z - z;
-      child.rotation.set(0, Math.atan2(dx, dz), 0);
-      const mats = sets[index];
-      if (mats) applyAngle(mats, depthFrame(z, camera.position.z, mats.length));
+      child.rotation.y = Math.atan2(camera.position.x - x, camera.position.z - z);
+      const frame = Math.round(depthFrame(z, camera.position.z, urls.length));
+      const map = getTexture(urls[frame]);
+      const mat = mats[index];
+      if (mat.map !== map) mat.map = map;
     });
   });
   return (
     <group ref={ref}>
-      {sets.map((mats, index) => (
-        <group key={index}>
-          {mats.map((mat, frame) => (
-            <mesh key={frame} material={mat} renderOrder={1}>
-              <planeGeometry args={size} />
-            </mesh>
-          ))}
-        </group>
+      {mats.map((mat, index) => (
+        <mesh key={index} material={mat} renderOrder={1}>
+          <planeGeometry args={size} />
+        </mesh>
       ))}
     </group>
   );
@@ -661,10 +581,10 @@ function Ribbon({
 function Coast() {
   return (
     <>
-      <Ribbon urls={PALM_ANGLES} count={8} spacing={22} x={9.2} y={2.1} size={[4.6, 4.2]} />
-      <Ribbon urls={SHOP_ANGLES} count={7} spacing={18} x={-8.6} y={1.45} size={[8.2, 3.0]} />
-      <Ribbon urls={HOTEL_ANGLES} count={5} spacing={28} x={-13.4} y={3.2} size={[5.4, 6.6]} z0={4} />
-      <Ribbon urls={LAMP_ANGLES} count={12} spacing={12} x={-7.15} y={1.7} size={[0.7, 3.3]} z0={8} />
+      <Ribbon urls={PALM_ANGLES} count={6} spacing={26} x={9.2} y={2.1} size={[4.6, 4.2]} />
+      <Ribbon urls={SHOP_ANGLES} count={5} spacing={22} x={-8.6} y={1.45} size={[8.2, 3.0]} />
+      <Ribbon urls={HOTEL_ANGLES} count={4} spacing={32} x={-13.4} y={3.2} size={[5.4, 6.6]} z0={4} />
+      <Ribbon urls={LAMP_ANGLES} count={8} spacing={16} x={-7.15} y={1.7} size={[0.7, 3.3]} z0={8} />
     </>
   );
 }
@@ -731,8 +651,10 @@ function Rig() {
     if (camera instanceof THREE.PerspectiveCamera) {
       const kick = sim.boost > 0 || sim.rush > 0 ? 3 : 0;
       const target = THREE.MathUtils.lerp(40, 54, pace) + kick;
-      camera.fov += (target - camera.fov) * (1 - Math.exp(-3 * dt));
-      camera.updateProjectionMatrix();
+      if (Math.abs(target - camera.fov) > 0.2) {
+        camera.fov += (target - camera.fov) * (1 - Math.exp(-3 * dt));
+        camera.updateProjectionMatrix();
+      }
     }
   });
   return null;
@@ -741,8 +663,6 @@ function Rig() {
 function Scene() {
   return (
     <>
-      <hemisphereLight args={["#e7f6ff", "#6ea36a", 2.4]} />
-      <directionalLight position={[8, 22, 10]} intensity={2.8} color="#fffaf0" />
       <Sky />
       <Road />
       <Dashes />
@@ -762,9 +682,9 @@ function Scene() {
 export function RaceCanvas() {
   return (
     <Canvas
-      dpr={[1, 1.5]}
-      camera={{ position: [0, 4.15, 5.6], fov: 40, near: 0.1, far: 320 }}
-      gl={{ antialias: true, powerPreference: "high-performance" }}
+      dpr={[1, 1.15]}
+      camera={{ position: [0, 4.15, 5.6], fov: 40, near: 0.1, far: 220 }}
+      gl={{ antialias: false, powerPreference: "high-performance", stencil: false }}
     >
       <Scene />
     </Canvas>

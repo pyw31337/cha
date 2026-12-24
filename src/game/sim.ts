@@ -64,7 +64,7 @@ export class Sim {
   driftT = 0;
   driftDir = 0;
   keys = new Set<string>();
-  actors: Actor[] = Array.from({ length: 36 }, () => ({
+  actors: Actor[] = Array.from({ length: 22 }, () => ({
     alive: false,
     kind: "car" as const,
     lane: 0,
