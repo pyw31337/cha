@@ -2,14 +2,34 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { createFileRoute } from "@tanstack/react-router";
 import { RaceCanvas } from "@/game/RaceCanvas";
 import { InkOverlay } from "@/game/InkOverlay";
-import { unlockAudio } from "@/game/audio";
+import { getAudioDebug, playPreview, unlockAudio } from "@/game/audio";
 import { pub } from "@/game/publicUrl";
-import { CANNON_COOLDOWN, installControls, sim } from "@/game/sim";
+import { CANNON_COOLDOWN, KM, installControls, sim } from "@/game/sim";
 import { getSettings, hydrateSettings, updateSettings, type Settings } from "@/game/settings";
 import { useHud } from "@/game/store";
 import { hydrateGarage, useGarage } from "@/game/vehicles";
+import { LeaderboardModal, ResultLeaderboard, useLeaderboardState } from "@/game/Leaderboard";
 
 export const Route = createFileRoute("/")({ component: Home });
+
+/** Inline style that kills the mobile browser's long-press image preview / callout menu. */
+const touchShield = {
+  touchAction: "none",
+  userSelect: "none",
+  WebkitUserSelect: "none",
+  WebkitTouchCallout: "none",
+  WebkitUserDrag: "none",
+} as React.CSSProperties;
+
+const imgShield = {
+  pointerEvents: "none",
+  userSelect: "none",
+  WebkitUserSelect: "none",
+  WebkitTouchCallout: "none",
+  WebkitUserDrag: "none",
+} as React.CSSProperties;
+
+const blockMenu = (e: { preventDefault: () => void }) => e.preventDefault();
 
 function holdKey(code: string, down: boolean) {
   if (down) sim.keys.add(code);
@@ -27,11 +47,54 @@ const TONE_CLASS: Record<string, string> = {
 function Home() {
   const hud = useHud();
   const garage = useGarage();
+  const lb = useLeaderboardState();
   const [ready, setReady] = useState(false);
   const [pausedOn, setPausedOn] = useState(false);
   const [settingsOn, setSettingsOn] = useState(false);
+  const [boardOpen, setBoardOpen] = useState(false);
   const [settings, setSettings] = useState<Settings>(() => getSettings());
   const paused = useRef(false);
+  const rootRef = useRef<HTMLElement>(null);
+  const submittedResult = useRef<unknown>(null);
+  const lastPreviewAt = useRef(0);
+  const previewThrottled = () => {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (now - lastPreviewAt.current < 110) return;
+    lastPreviewAt.current = now;
+    playPreview();
+  };
+
+  /* verification probe for the audio mixer (used by automated checks) */
+  useEffect(() => {
+    (window as unknown as { __audioTest?: unknown }).__audioTest = { getAudioDebug, playPreview };
+  }, []);
+
+  /* hard block for context menu / image drag / long-press callout anywhere in the game */
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const stop = (e: Event) => e.preventDefault();
+    root.addEventListener("contextmenu", stop);
+    root.addEventListener("dragstart", stop);
+    root.addEventListener("selectstart", stop);
+    return () => {
+      root.removeEventListener("contextmenu", stop);
+      root.removeEventListener("dragstart", stop);
+      root.removeEventListener("selectstart", stop);
+    };
+  }, []);
+
+  /* persist every finished run to the shared leaderboard (local fallback included) */
+  useEffect(() => {
+    if (hud.phase !== "over" || !hud.result) return;
+    if (submittedResult.current === hud.result) return;
+    submittedResult.current = hud.result;
+    void lb.recordRun({
+      score: hud.result.score,
+      distance: Math.round(hud.result.km * KM),
+      maxCombo: hud.result.comboBest,
+    });
+  }, [hud.phase, hud.result, lb]);
 
   useEffect(() => {
     hydrateGarage();
@@ -74,6 +137,9 @@ function Home() {
     paused.current = false;
     setPausedOn(false);
     setSettingsOn(false);
+    setBoardOpen(false);
+    submittedResult.current = null;
+    lb.clearRun();
     sim.start();
   }
 
@@ -125,8 +191,11 @@ function Home() {
 
   return (
     <main
+      ref={rootRef}
       data-phase={hud.phase}
-      className="relative h-dvh w-full overflow-hidden bg-[#6fbdf7] text-white touch-none select-none"
+      onContextMenu={blockMenu}
+      className="cha-game-root relative h-dvh w-full touch-none overflow-hidden bg-[#6fbdf7] text-white select-none"
+      style={touchShield}
     >
       <div className="absolute inset-0">{ready ? <RaceCanvas /> : null}</div>
 
@@ -139,6 +208,7 @@ function Home() {
       {hud.phase === "play" && fuelLow ? <div className="fuel-vignette pointer-events-none absolute inset-0 z-[5]" /> : null}
       {hud.phase === "play" && hud.fever ? <div className="fever-border pointer-events-none absolute inset-0 z-[5]" /> : null}
       {hud.phase === "play" && hud.fever ? <div className="fever-tint pointer-events-none absolute inset-0 z-[5]" /> : null}
+      {hud.phase === "play" && hud.combo >= 5 && !hud.fever ? <div className="combo-edge pointer-events-none absolute inset-0 z-[5]" /> : null}
       {hud.phase === "play" && sportOn ? <div className="sport-border pointer-events-none absolute inset-0 z-[5]" /> : null}
       {hud.callout && (hud.calloutKind === "cp" || hud.calloutKind === "turbo" || hud.calloutKind === "fever" || hud.calloutKind === "sport") ? (
         <div key={`flash-${hud.calloutId}`} className="fx-flash pointer-events-none absolute inset-0 z-[6]" />
@@ -185,7 +255,7 @@ function Home() {
 
             {/* CENTER: big score + combo badge + fever gauge + checkpoint progress */}
             <div className="flex min-w-0 flex-1 flex-col items-center">
-              <p className="font-display text-[clamp(24px,7vw,54px)] leading-none text-white" style={strokeStyle}>
+              <p data-testid="hud-score" className="font-display text-[clamp(24px,7vw,54px)] leading-none text-white" style={strokeStyle}>
                 {hud.score.toLocaleString()}
               </p>
               <p className="mt-0.5 text-[9px] leading-none font-black text-white/90 sm:text-[11px]" style={{ textShadow: "0 1px 2px #000" }}>
@@ -334,28 +404,19 @@ function Home() {
             hud.calloutKind === "combo" && hud.combo >= 5 ? (
               <div
                 key={hud.calloutId}
-                data-testid="combo-balloon"
-                className="callout-balloon pointer-events-none absolute top-[24%] left-1/2 z-30 -translate-x-1/2"
+                data-testid="combo-callout"
+                className="callout callout-big pointer-events-none absolute top-[19%] left-1/2 z-30 -translate-x-1/2 text-center font-display whitespace-nowrap text-[#ffe14a]"
+                style={{
+                  fontSize: `clamp(${32 + Math.min(3, hud.combo - 5) * 4}px, ${9 + Math.min(3, hud.combo - 5) * 1}vw, ${58 + Math.min(3, hud.combo - 5) * 5}px)`,
+                }}
               >
-                <div className="balloon-outline">
-                  <div className="balloon-burst">
-                    <span
-                      className="font-display leading-none whitespace-nowrap text-[#fff6a8]"
-                      style={{
-                        fontSize: `clamp(${40 + Math.min(3, hud.combo - 5) * 6}px, ${12.5 + Math.min(3, hud.combo - 5) * 1.6}vw, ${96 + Math.min(3, hud.combo - 5) * 8}px)`,
-                        WebkitTextStroke: "7px #111",
-                        paintOrder: "stroke fill",
-                      }}
-                    >
-                      {hud.callout}
-                    </span>
-                  </div>
-                </div>
+                {hud.callout}
               </div>
             ) : (
               <div
                 key={hud.calloutId}
-                className={`callout pointer-events-none absolute top-[24%] left-1/2 z-30 -translate-x-1/2 text-center font-display whitespace-nowrap ${calloutClass(
+                data-testid="callout"
+                className={`callout pointer-events-none absolute top-[19%] left-1/2 z-30 -translate-x-1/2 text-center font-display whitespace-nowrap ${calloutClass(
                   hud.calloutKind,
                   hud.combo,
                 )}`}
@@ -370,12 +431,12 @@ function Home() {
             {hud.floaters.map((floater) => (
               <span
                 key={floater.id}
-                className={`absolute top-[46%] font-display text-[clamp(20px,5vw,32px)] ${TONE_CLASS[floater.tone] ?? "text-white"}`}
+                className={`absolute top-[61%] font-display text-[clamp(15px,4.2vw,24px)] ${TONE_CLASS[floater.tone] ?? "text-white"}`}
                 style={{
                   left: `${50 + floater.x * 24}%`,
                   opacity: Math.max(0, Math.min(1, floater.life * 1.2)),
                   transform: `translate(-50%, ${-(1 - floater.life) * 54}px) scale(${0.9 + Math.min(0.25, floater.life * 0.25)})`,
-                  WebkitTextStroke: "5px #1a2740",
+                  WebkitTextStroke: "3.5px #1a2740",
                   paintOrder: "stroke fill",
                 }}
               >
@@ -388,6 +449,8 @@ function Home() {
           {showSwipe ? (
             <div
               className="pointer-events-auto absolute inset-0 z-10"
+              style={touchShield}
+              onContextMenu={blockMenu}
               onPointerDown={onSwipeDown}
               onPointerMove={onSwipeMove}
               onPointerUp={onSwipeUp}
@@ -399,7 +462,7 @@ function Home() {
           {showSwipe ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-end justify-between gap-2 px-2 pb-[max(8px,env(safe-area-inset-bottom))] sm:px-5">
               {/* left column */}
-              <div className="pointer-events-auto flex flex-col items-center gap-2" data-testid="controls-left">
+              <div className="pointer-events-auto flex flex-col items-center gap-2" data-testid="controls-left" onContextMenu={blockMenu} style={touchShield}>
                 <div className="relative flex items-center justify-center">
                   <button
                     type="button"
@@ -408,10 +471,29 @@ function Home() {
                     className={`relative flex h-[clamp(60px,17vw,88px)] w-[clamp(60px,17vw,88px)] items-center justify-center rounded-full transition-transform duration-75 active:scale-90 ${
                       hud.turbo <= 0 ? "opacity-40 grayscale" : ""
                     } ${hud.boosting ? "animate-pulse drop-shadow-[0_0_14px_rgba(255,200,60,0.95)]" : "hover:brightness-110"}`}
+                    style={touchShield}
+                    onContextMenu={blockMenu}
+                    onDragStart={blockMenu}
                     onPointerDown={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        /* capture optional */
+                      }
                       sim.requestTurbo();
+                    }}
+                    onPointerUp={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onPointerCancel={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onPointerLeave={() => {
+                      /* hold released when the finger leaves the button */
                     }}
                   >
                     <UiArt file="btn-turbo.png" alt="터보" className="h-full w-full object-contain drop-shadow-[0_3px_0_rgba(0,0,0,0.4)]" fallback={<span className="text-3xl">🔥</span>} />
@@ -440,6 +522,7 @@ function Home() {
                 </div>
                 <ControlButton
                   label="왼쪽 차선"
+                  testId="left-button"
                   file="btn-left.png"
                   onDown={() => {
                     holdKey("ArrowLeft", true);
@@ -451,7 +534,7 @@ function Home() {
               </div>
 
               {/* right column */}
-              <div className="pointer-events-auto flex flex-col items-center gap-2" data-testid="controls-right">
+              <div className="pointer-events-auto flex flex-col items-center gap-2" data-testid="controls-right" onContextMenu={blockMenu} style={touchShield}>
                 {tankOn ? (
                   <div className="relative flex items-center justify-center">
                     <button
@@ -461,10 +544,29 @@ function Home() {
                       className={`relative flex h-[clamp(60px,17vw,88px)] w-[clamp(60px,17vw,88px)] items-center justify-center rounded-full transition-transform duration-75 active:scale-90 ${
                         cannonReady ? "hover:brightness-110" : "opacity-70"
                       }`}
+                      style={touchShield}
+                      onContextMenu={blockMenu}
+                      onDragStart={blockMenu}
                       onPointerDown={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {
+                          /* capture optional */
+                        }
                         sim.fireCannon();
+                      }}
+                      onPointerUp={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                      onPointerCancel={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                      onPointerLeave={() => {
+                        /* nothing held */
                       }}
                     >
                       <UiArt file="btn-cannon.png" alt="대포" className="h-full w-full object-contain drop-shadow-[0_3px_0_rgba(0,0,0,0.4)]" fallback={<span className="text-3xl">💣</span>} />
@@ -492,14 +594,30 @@ function Home() {
                       className={`relative flex h-[clamp(60px,17vw,88px)] w-[clamp(60px,17vw,88px)] items-center justify-center rounded-full transition-transform duration-75 active:scale-90 ${
                         hud.grounded ? "hover:brightness-110 drop-shadow-[0_0_10px_rgba(255,225,74,0.55)]" : "opacity-60 saturate-50"
                       }`}
+                      style={touchShield}
+                      onContextMenu={blockMenu}
+                      onDragStart={blockMenu}
                       onPointerDown={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        e.currentTarget.setPointerCapture(e.pointerId);
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {
+                          /* capture optional */
+                        }
                         sim.pressJump();
                       }}
-                      onPointerUp={() => sim.releaseJump()}
-                      onPointerCancel={() => sim.releaseJump()}
+                      onPointerUp={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        sim.releaseJump();
+                      }}
+                      onPointerCancel={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        sim.releaseJump();
+                      }}
+                      onPointerLeave={() => sim.releaseJump()}
                       onLostPointerCapture={() => sim.releaseJump()}
                     >
                       <UiArt file="btn-jump.png" alt="점프" className="h-full w-full object-contain drop-shadow-[0_3px_0_rgba(0,0,0,0.4)]" fallback={<span className="text-3xl">⬆</span>} />
@@ -514,6 +632,7 @@ function Home() {
                 )}
                 <ControlButton
                   label="오른쪽 차선"
+                  testId="right-button"
                   file="btn-right.png"
                   onDown={() => {
                     holdKey("ArrowRight", true);
@@ -602,11 +721,23 @@ function Home() {
                   </h1>
                 </div>
               </div>
-              <div className="mt-2 flex items-center justify-center gap-2 text-[11px] font-black sm:text-sm">
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-[11px] font-black sm:text-sm">
                 <span className="ink-chip rounded-full bg-[#ffe14a] px-2.5 py-0.5 text-[#14181d]">🏆 최고 {garage.best.toLocaleString()}</span>
                 <span className="ink-chip flex items-center gap-1 rounded-full bg-[#fff8ea] px-2.5 py-0.5 text-[#14181d]">
                   <CoinIcon /> {garage.wallet}
                 </span>
+                <button
+                  type="button"
+                  data-testid="leaderboard-button"
+                  onClick={() => {
+                    unlockAudio();
+                    setBoardOpen(true);
+                    void lb.refresh();
+                  }}
+                  className="ink-chip rounded-full bg-[#14181d] px-3 py-0.5 font-black text-[#ffe14a] transition-transform active:scale-95"
+                >
+                  🏆 리더보드
+                </button>
               </div>
             </div>
 
@@ -627,22 +758,19 @@ function Home() {
 
       {/* ============================= RESULT SCREEN ============================= */}
       {hud.phase === "over" && result ? (
-        <div data-testid="result-screen" className="absolute inset-0 z-30 flex items-center justify-center bg-[#0b1430]/70 p-3">
-          <div className="result-pop ink-modal relative w-full max-w-sm overflow-hidden rounded-3xl bg-[#fff8ea] text-[#1a1c1f]">
-            <div className="relative flex items-center justify-between border-b-[3px] border-[#111] bg-gradient-to-r from-[#ffe14a] to-[#ff9a1a] px-4 py-2">
-              <p className="font-display text-[clamp(28px,8vw,40px)] leading-none text-[#e10600]" style={{ textShadow: "2px 2px 0 #fff6a8" }}>
+        <div data-testid="result-screen" className="absolute inset-0 z-30 flex items-center justify-center bg-[#0b1430]/75 p-2 sm:p-4">
+          <div className="result-pop ink-modal relative flex max-h-[96dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-[#fff8ea] text-[#1a1c1f]">
+            <div className="relative flex shrink-0 items-center justify-between border-b-[3px] border-[#111] bg-gradient-to-r from-[#ffe14a] to-[#ff9a1a] px-4 py-2">
+              <p className="font-display text-[clamp(26px,7.5vw,38px)] leading-none text-[#e10600]" style={{ textShadow: "2px 2px 0 #fff6a8" }}>
                 주행 끝!
               </p>
-              {result.bestNew ? (
-                <span className="bounce-badge ink-chip rounded-full bg-[#ff3b3b] px-2.5 py-1 font-display text-sm text-white">
-                  🏆 신기록!
-                </span>
-              ) : null}
+              <span className="ink-chip rounded-full bg-[#fff8ea] px-2.5 py-0.5 text-[10px] font-black text-[#1a120c] sm:text-xs">
+                {result.km >= 10 ? Math.round(result.km) : result.km.toFixed(2)} km
+              </span>
             </div>
-            <div className="p-4">
-              <p className="text-[11px] font-black text-[#6b6259]">최종 점수</p>
-              <p className="font-display text-[clamp(40px,12vw,56px)] leading-none text-[#1a120c]">{result.score.toLocaleString()}</p>
-              <div className="mt-2 grid grid-cols-2 gap-1.5 text-[12px] font-bold sm:text-sm">
+            <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
+              <ResultLeaderboard state={lb} score={result.score} bestNew={result.bestNew} />
+              <div className="mt-2.5 grid grid-cols-2 gap-1.5 text-[11px] font-bold sm:grid-cols-4 sm:text-xs">
                 <Stat label="주행 거리" value={`${result.km >= 10 ? Math.round(result.km) : result.km.toFixed(2)} km`} />
                 <Stat label="최고 기록" value={result.best.toLocaleString()} />
                 <Stat label="추월" value={`${result.passes}대`} />
@@ -666,6 +794,7 @@ function Home() {
                   className="rounded-full px-2 py-1 text-sm font-bold text-[#5a5148] underline"
                   onClick={() => {
                     unlockAudio();
+                    setBoardOpen(false);
                     sim.toMenu();
                   }}
                 >
@@ -685,34 +814,106 @@ function Home() {
         </div>
       ) : null}
 
+      {/* ============================= LEADERBOARD MODAL ============================= */}
+      {boardOpen ? <LeaderboardModal state={lb} onClose={() => setBoardOpen(false)} /> : null}
+
       {/* ============================= SETTINGS ============================= */}
       {settingsOn ? (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="ink-modal w-full max-w-sm rounded-3xl bg-[#fff8ea] p-4 text-[#1a1c1f]">
-            <p className="font-display text-3xl text-[#e10600]" style={{ textShadow: "2px 2px 0 #ffd000" }}>
-              설정
-            </p>
-            <ToggleRow label="🔇 전체 음소거" checked={settings.muted} onChange={(v) => patchSettings({ muted: v })} />
-            <ToggleRow label="🎵 배경음악" checked={settings.bgm} onChange={(v) => patchSettings({ bgm: v })} />
-            <VolumeRow label="음악 크기" value={settings.bgmVol} disabled={!settings.bgm || settings.muted} onChange={(v) => patchSettings({ bgmVol: v })} />
-            <ToggleRow label="🔔 효과음" checked={settings.sfx} onChange={(v) => patchSettings({ sfx: v })} />
-            <VolumeRow label="효과음 크기" value={settings.sfxVol} disabled={!settings.sfx || settings.muted} onChange={(v) => patchSettings({ sfxVol: v })} />
-            <ToggleRow
-              label="🗣️ 응원 보이스 (박서준!)"
-              checked={settings.voice}
-              onChange={(v) => {
-                if (v) unlockAudio();
-                patchSettings({ voice: v });
-              }}
-            />
-            <VolumeRow label="보이스 크기" value={settings.voiceVol} disabled={!settings.voice || settings.muted} onChange={(v) => patchSettings({ voiceVol: v })} />
-            <button
-              type="button"
-              className="arcade-btn mt-4 w-full rounded-full bg-[#ffd000] py-2.5 font-display text-2xl text-[#1a120c]"
-              onClick={() => setSettingsOn(false)}
-            >
-              닫기
-            </button>
+        <div
+          className="absolute inset-0 z-50 flex items-center justify-center bg-black/65 p-3"
+          data-testid="settings-panel"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSettingsOn(false);
+          }}
+        >
+          <div className="ink-modal flex max-h-[92dvh] w-full max-w-sm flex-col overflow-hidden rounded-3xl bg-[#fff8ea] text-[#1a1c1f]">
+            <div className="flex shrink-0 items-center justify-between border-b-[3px] border-[#111] bg-gradient-to-r from-[#ffe14a] to-[#ff9a1a] px-4 py-2">
+              <p className="font-display text-[clamp(24px,7vw,32px)] leading-none text-[#e10600]" style={{ textShadow: "2px 2px 0 #fff6a8" }}>
+                ⚙ 설정
+              </p>
+              <button
+                type="button"
+                data-testid="settings-close"
+                aria-label="설정 닫기"
+                onClick={() => setSettingsOn(false)}
+                className="ink-chip flex size-8 items-center justify-center rounded-full bg-white text-lg font-black text-[#14181d]"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              <ToggleRow label="🔇 전체 음소거" testId="toggle-muted" checked={settings.muted} onChange={(v) => patchSettings({ muted: v })} />
+              <p className="mt-3 mb-1 text-[10px] font-black tracking-widest text-[#7b7066]">🔊 개별 볼륨 (0~100%)</p>
+
+              <ToggleRow
+                label="🎵 배경음악 (BGM)"
+                testId="toggle-bgm"
+                checked={settings.bgm}
+                onChange={(v) => {
+                  unlockAudio();
+                  patchSettings({ bgm: v });
+                }}
+              />
+              <VolumeRow
+                label="배경음 크기"
+                testId="bgm-volume"
+                value={settings.bgmVol}
+                disabled={!settings.bgm || settings.muted}
+                accent="#4aa3d8"
+                onChange={(v) => patchSettings({ bgmVol: v })}
+              />
+
+              <ToggleRow
+                label="🔔 효과음 (SFX)"
+                testId="toggle-sfx"
+                checked={settings.sfx}
+                onChange={(v) => {
+                  unlockAudio();
+                  patchSettings({ sfx: v });
+                  if (v) playPreview();
+                }}
+              />
+              <VolumeRow
+                label="효과음 크기"
+                testId="sfx-volume"
+                value={settings.sfxVol}
+                disabled={!settings.sfx || settings.muted}
+                accent="#ff9a1a"
+                hint="슬라이더를 움직이면 미리듣기 소리가 재생돼요"
+                onChange={(v) => {
+                  patchSettings({ sfxVol: v });
+                  previewThrottled();
+                }}
+              />
+
+              <ToggleRow
+                label="🗣️ 응원 보이스 (박서준!)"
+                testId="toggle-voice"
+                checked={settings.voice}
+                onChange={(v) => {
+                  if (v) unlockAudio();
+                  patchSettings({ voice: v });
+                }}
+              />
+              <VolumeRow
+                label="보이스 크기"
+                testId="voice-volume"
+                value={settings.voiceVol}
+                disabled={!settings.voice || settings.muted}
+                accent="#e2677f"
+                hint="큰 순간에만 재생 (최소 9초 간격)"
+                onChange={(v) => patchSettings({ voiceVol: v })}
+              />
+
+              <button
+                type="button"
+                data-testid="settings-done"
+                className="arcade-btn mt-4 w-full rounded-full bg-[#ffd000] py-2.5 font-display text-2xl text-[#1a120c]"
+                onClick={() => setSettingsOn(false)}
+              >
+                닫기
+              </button>
+            </div>
           </div>
         </div>
       ) : null}
@@ -730,7 +931,18 @@ const strokeStyle = { WebkitTextStroke: "5px #14181d", paintOrder: "stroke fill"
 function UiArt({ file, alt, className, fallback }: { file: string; alt: string; className?: string; fallback?: ReactNode }) {
   const [failed, setFailed] = useState(false);
   if (failed) return <>{fallback ?? null}</>;
-  return <img src={pub(`/ui/${file}`)} alt={alt} draggable={false} className={className} onError={() => setFailed(true)} />;
+  return (
+    <img
+      src={pub(`/ui/${file}`)}
+      alt={alt}
+      draggable={false}
+      style={imgShield}
+      className={`pointer-events-none select-none ${className ?? ""}`}
+      onError={() => setFailed(true)}
+      onDragStart={blockMenu}
+      onContextMenu={blockMenu}
+    />
+  );
 }
 
 function comboBadgeClass(combo: number) {
@@ -741,19 +953,20 @@ function comboBadgeClass(combo: number) {
 }
 
 function calloutClass(kind: string, combo: number) {
-  if (kind === "crash") return "callout-crash text-[clamp(64px,20vw,140px)] text-[#ff3b3b]";
-  if (kind === "cp") return "callout-cp text-[clamp(34px,10vw,72px)] text-[#7fe9ff]";
-  if (kind === "turbo") return "callout-turbo text-[clamp(40px,12vw,88px)] text-[#ffb347]";
-  if (kind === "fever") return "callout-fever text-[clamp(46px,14vw,104px)] text-[#ffe14a]";
-  if (kind === "tank") return "callout-tank text-[clamp(44px,13vw,96px)] text-[#b6ff6a]";
-  if (kind === "sport") return "callout-sport text-[clamp(42px,13vw,96px)] text-[#39e6ff]";
-  if (kind === "stunt") return "callout-stunt text-[clamp(34px,10.5vw,80px)] text-[#7fe9ff]";
-  if (kind === "smash") return "callout-smash text-[clamp(38px,11vw,84px)] text-[#ff7ad9]";
+  /* v3: compact, crisp callouts — never cover the road ahead */
+  if (kind === "crash") return "callout-crash text-[clamp(40px,12vw,84px)] text-[#ff3b3b]";
+  if (kind === "cp") return "callout-cp text-[clamp(22px,6.5vw,46px)] text-[#7fe9ff]";
+  if (kind === "turbo") return "callout-turbo text-[clamp(26px,8vw,56px)] text-[#ffb347]";
+  if (kind === "fever") return "callout-fever text-[clamp(30px,9vw,64px)] text-[#ffe14a]";
+  if (kind === "tank") return "callout-tank text-[clamp(28px,8.5vw,60px)] text-[#b6ff6a]";
+  if (kind === "sport") return "callout-sport text-[clamp(28px,8.5vw,60px)] text-[#39e6ff]";
+  if (kind === "stunt") return "callout-stunt text-[clamp(22px,6.5vw,48px)] text-[#7fe9ff]";
+  if (kind === "smash") return "callout-smash text-[clamp(26px,7.5vw,54px)] text-[#ff7ad9]";
   if (kind === "combo") {
-    if (combo >= 3) return "callout-big text-[clamp(42px,13vw,96px)] text-[#ff8a1e]";
-    return "text-[clamp(38px,12vw,86px)] text-[#ffe14a]";
+    if (combo >= 3) return "callout-big text-[clamp(26px,8vw,56px)] text-[#ff8a1e]";
+    return "text-[clamp(24px,7.5vw,52px)] text-[#ffe14a]";
   }
-  return "text-[clamp(28px,8vw,52px)] text-[#7fdcff]";
+  return "text-[clamp(20px,6vw,40px)] text-[#7fdcff]";
 }
 
 function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
@@ -772,40 +985,92 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
 function ControlButton({
   label,
   file,
+  testId,
   onDown,
   onUp,
 }: {
   label: string;
   file: string;
+  testId?: string;
   onDown: () => void;
   onUp: () => void;
 }) {
+  const activePointer = useRef<number | null>(null);
+  const release = (id?: number) => {
+    if (activePointer.current === null) return;
+    if (id !== undefined && activePointer.current !== id) return;
+    activePointer.current = null;
+    onUp();
+  };
   return (
     <button
       type="button"
       aria-label={label}
+      data-testid={testId}
       className="flex h-[clamp(68px,20vw,98px)] w-[clamp(68px,20vw,98px)] items-center justify-center rounded-full transition-transform duration-75 hover:brightness-110 active:scale-90"
+      style={touchShield}
+      onContextMenu={blockMenu}
+      onDragStart={blockMenu}
       onPointerDown={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        e.currentTarget.setPointerCapture(e.pointerId);
+        /* per-button pointer capture keeps left + turbo multitouch independent */
+        if (activePointer.current !== null) return;
+        activePointer.current = e.pointerId;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          /* capture optional */
+        }
         onDown();
       }}
-      onPointerUp={onUp}
-      onPointerCancel={onUp}
-      onLostPointerCapture={onUp}
+      onPointerUp={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        release(e.pointerId);
+      }}
+      onPointerCancel={(e) => release(e.pointerId)}
+      onPointerLeave={(e) => release(e.pointerId)}
+      onLostPointerCapture={(e) => release(e.pointerId)}
     >
       <UiArt file={file} alt={label} className="h-full w-full object-contain drop-shadow-[0_3px_0_rgba(0,0,0,0.4)]" fallback={<span className="text-3xl">{label === "왼쪽 차선" ? "◀" : "▶"}</span>} />
     </button>
   );
 }
 
-function ToggleRow({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+function ToggleRow({
+  label,
+  checked,
+  onChange,
+  testId,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  testId?: string;
+}) {
   return (
-    <label className="mt-2.5 flex items-center justify-between text-sm font-bold">
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      data-testid={testId}
+      onClick={() => onChange(!checked)}
+      className="mt-2 flex w-full items-center justify-between gap-2 rounded-2xl border-[2.5px] border-[#111] bg-white/75 px-3 py-2 text-left text-[13px] font-black text-[#1a1c1f] shadow-[2px_2px_0_#111] active:translate-y-[2px] active:shadow-none"
+    >
       <span>{label}</span>
-      <input type="checkbox" className="size-5 accent-[#e10600]" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-    </label>
+      <span
+        className={`relative h-6 w-11 shrink-0 rounded-full border-[2.5px] border-[#111] transition-colors ${
+          checked ? "bg-[#ffb21a]" : "bg-[#d8cfc0]"
+        }`}
+      >
+        <span
+          className={`absolute top-[1px] size-[18px] rounded-full border-2 border-[#111] bg-white transition-all ${
+            checked ? "left-[19px]" : "left-[1px]"
+          }`}
+        />
+      </span>
+    </button>
   );
 }
 
@@ -814,24 +1079,54 @@ function VolumeRow({
   value,
   disabled,
   onChange,
+  testId,
+  accent = "#ff9a1a",
+  hint,
 }: {
   label: string;
   value: number;
   disabled?: boolean;
   onChange: (v: number) => void;
+  testId?: string;
+  accent?: string;
+  hint?: string;
 }) {
+  const pct = Math.round(Math.max(0, Math.min(1, value)) * 100);
   return (
-    <label className={`mt-1 block text-xs font-bold ${disabled ? "opacity-45" : ""}`}>
-      {label} {Math.round(value * 100)}
-      <input
-        className="mt-1 w-full accent-[#e10600]"
-        type="range"
-        min={0}
-        max={100}
-        value={Math.round(value * 100)}
-        disabled={disabled}
-        onChange={(e) => onChange(Number(e.target.value) / 100)}
-      />
+    <label
+      className={`mt-2 block rounded-2xl border-[2.5px] border-[#111] bg-white/75 px-3 py-2 shadow-[2px_2px_0_#111] select-none ${
+        disabled ? "opacity-45" : ""
+      }`}
+    >
+      <span className="flex items-center justify-between text-[12px] font-black text-[#1a1c1f]">
+        <span>{label}</span>
+        <span data-testid={testId ? `${testId}-value` : undefined} className="font-display text-[15px] leading-none text-[#e10600]">
+          {pct}%
+        </span>
+      </span>
+      <span className="relative mt-2 block h-7">
+        <span className="absolute inset-x-0 top-1/2 block h-3 -translate-y-1/2 rounded-full border-[2px] border-[#111] bg-[#1b1e24]" />
+        <span
+          className="absolute top-1/2 left-0 block h-3 -translate-y-1/2 rounded-full"
+          style={{ width: `${pct}%`, background: `linear-gradient(90deg, ${accent}, #ffe14a)` }}
+        />
+        <span
+          className="pointer-events-none absolute top-1/2 block size-6 -translate-x-1/2 -translate-y-1/2 rounded-full border-[2.5px] border-[#111] bg-white shadow-[1px_2px_0_#111]"
+          style={{ left: `calc(4% + ${pct * 0.92}%)` }}
+        />
+        <input
+          data-testid={testId}
+          type="range"
+          min={0}
+          max={100}
+          value={pct}
+          disabled={disabled}
+          aria-label={label}
+          onChange={(e) => onChange(Number(e.target.value) / 100)}
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+        />
+      </span>
+      {hint ? <span className="mt-1 block text-[10px] font-bold text-[#7b7066]">{hint}</span> : null}
     </label>
   );
 }

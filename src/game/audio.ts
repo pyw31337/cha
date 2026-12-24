@@ -31,7 +31,11 @@ export const VOICE_SPEC: Record<VoiceKind, { file: string; text: string; priorit
   turbo: { file: "audio/voice-turbo-go.mp3", text: "가자 박서준!", priority: 7 },
 };
 
-const VOICE_COOLDOWN = 0.65;
+/*
+ * Cheer voice restraint (v3): the "박서준!" cheer is reserved for big beats
+ * only and never plays more often than once every 9 seconds.
+ */
+export const VOICE_MIN_GAP_SEC = 9;
 const voiceBuffers = new Map<VoiceKind, AudioBuffer>();
 const voiceLoading = new Set<VoiceKind>();
 const voiceMissing = new Set<VoiceKind>();
@@ -39,12 +43,18 @@ let voicesPreloaded = false;
 let activeVoiceSource: AudioBufferSourceNode | null = null;
 let activeVoicePriority = 0;
 let activeVoiceUntil = 0;
-let lastVoiceAt = -10;
+let lastVoiceAt = -100;
 const voiceHistory: string[] = [];
+const voiceTimes: { kind: VoiceKind; text: string; at: number }[] = [];
 
 /** Recent voice events (kind:text) — used by automated checks. */
 export function getVoiceLog() {
   return voiceHistory.slice();
+}
+
+/** Recent voice events with performance.now() timestamps (ms) for cooldown checks. */
+export function getVoiceLogDetailed() {
+  return voiceTimes.slice();
 }
 
 function nowSec() {
@@ -124,19 +134,17 @@ function speechFallback(text: string) {
 
 /**
  * Play a Seojun cheer voice line.
- * - higher priority lines (higher combo / checkpoint) interrupt the current one
- * - lower/equal priority lines respect a 0.65s cooldown and never overlap
+ * - hard global cooldown of 9 seconds (VOICE_MIN_GAP_SEC) regardless of priority
+ * - callers only invoke this on big beats (combo ×5/×10/×15…, fever start,
+ *   tank/sport transform, new best score, checkpoint)
  * - mp3 from public/audio when present, speechSynthesis ko-KR otherwise
  */
 export function playVoice(kind: VoiceKind) {
   if (!voiceAllowed()) return;
   const spec = VOICE_SPEC[kind];
   const now = nowSec();
-  const canInterrupt = spec.priority > activeVoicePriority;
-  if (!canInterrupt) {
-    if (now - lastVoiceAt < VOICE_COOLDOWN) return;
-    if (now < activeVoiceUntil) return;
-  }
+  if (now - lastVoiceAt < VOICE_MIN_GAP_SEC) return;
+  if (now < activeVoiceUntil - 0.01) return;
   if (activeVoiceSource) {
     try {
       activeVoiceSource.onended = null;
@@ -158,6 +166,8 @@ export function playVoice(kind: VoiceKind) {
   activeVoiceUntil = now + 0.35;
   voiceHistory.push(`${kind}:${spec.text}`);
   if (voiceHistory.length > 30) voiceHistory.shift();
+  voiceTimes.push({ kind, text: spec.text, at: Math.round(now * 1000) });
+  if (voiceTimes.length > 60) voiceTimes.shift();
 
   const buffer = voiceBuffers.get(kind);
   if (buffer && ctx && voiceBus) {
@@ -196,6 +206,7 @@ export function playVoice(kind: VoiceKind) {
 let ctx: AudioContext | null = null;
 let ctxPromise: Promise<void> | null = null;
 let masterBus: GainNode | null = null;
+let limiter: DynamicsCompressorNode | null = null;
 let sfxBus: GainNode | null = null;
 let bgmBus: GainNode | null = null;
 let voiceBus: GainNode | null = null;
@@ -242,15 +253,23 @@ function ensure(): Promise<void> {
     if (!AudioCtor) return Promise.resolve();
     ctx = new AudioCtor();
     masterBus = ctx.createGain();
-    masterBus.gain.value = 0.9;
+    masterBus.gain.value = 0.86;
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -12;
-    comp.knee.value = 16;
+    comp.threshold.value = -14;
+    comp.knee.value = 12;
     comp.ratio.value = 4;
     comp.attack.value = 0.004;
-    comp.release.value = 0.18;
+    comp.release.value = 0.16;
+    /* brick-wall style safety limiter so layered SFX never clip */
+    limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -2.5;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.001;
+    limiter.release.value = 0.08;
     masterBus.connect(comp);
-    comp.connect(ctx.destination);
+    comp.connect(limiter);
+    limiter.connect(ctx.destination);
     sfxBus = ctx.createGain();
     bgmBus = ctx.createGain();
     bgmDuck = ctx.createGain();
@@ -274,9 +293,10 @@ function ensure(): Promise<void> {
 }
 
 function applyMix(settings: Settings) {
-  if (masterBus) masterBus.gain.value = settings.muted ? 0 : 0.9;
-  if (sfxBus) sfxBus.gain.value = settings.sfx ? settings.sfxVol : 0;
-  if (bgmBus) bgmBus.gain.value = settings.bgm ? settings.bgmVol * 0.7 : 0;
+  /* mix balance: SFX sits on top (1.0x), BGM scaled to 0.5x so effects are never buried */
+  if (masterBus) masterBus.gain.value = settings.muted ? 0 : 0.86;
+  if (sfxBus) sfxBus.gain.value = settings.sfx ? settings.sfxVol * 1.0 : 0;
+  if (bgmBus) bgmBus.gain.value = settings.bgm ? settings.bgmVol * 0.5 : 0;
   if (voiceBus) voiceBus.gain.value = settings.voice ? settings.voiceVol : 0;
   if (!settings.voice || settings.muted) {
     stopActiveVoice();
@@ -385,6 +405,99 @@ function noiseSweep(bus: GainNode, when: number, dur: number, f0: number, f1: nu
   src.stop(when + dur + 0.03);
 }
 
+/** Bandpass sweep with stereo panning (doppler fly-by for near misses). */
+function panSweep(
+  bus: GainNode,
+  when: number,
+  dur: number,
+  f0: number,
+  f1: number,
+  gain: number,
+  panFrom: number,
+  panTo: number,
+  type: BiquadFilterType = "bandpass",
+  q = 1.3,
+) {
+  if (!ctx || !noiseBuf) return;
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.loop = true;
+  const filter = ctx.createBiquadFilter();
+  filter.type = type;
+  filter.Q.value = q;
+  filter.frequency.setValueAtTime(Math.max(40, f0), when);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(40, f1), when + dur);
+  const amp = ctx.createGain();
+  amp.gain.setValueAtTime(0.0001, when);
+  amp.gain.exponentialRampToValueAtTime(gain, when + dur * 0.2);
+  amp.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+  let tail: AudioNode = bus;
+  const anyCtx = ctx as AudioContext & { createStereoPanner?: () => StereoPannerNode };
+  if (typeof anyCtx.createStereoPanner === "function") {
+    const p = anyCtx.createStereoPanner();
+    p.pan.setValueAtTime(Math.max(-1, Math.min(1, panFrom)), when);
+    p.pan.linearRampToValueAtTime(Math.max(-1, Math.min(1, panTo)), when + dur);
+    p.connect(bus);
+    tail = p;
+  }
+  src.connect(filter);
+  filter.connect(amp);
+  amp.connect(tail);
+  src.start(when);
+  src.stop(when + dur + 0.03);
+}
+
+/** Modulated high-bandpass tire friction squeal ("끼이-익!") around 1.6~2.6 kHz. */
+function skidNoise(bus: GainNode, when: number, dur: number, gain: number, center = 2050, q = 5.5) {
+  if (!ctx || !noiseBuf) return;
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.loop = true;
+  const bp = ctx.createBiquadFilter();
+  bp.type = "bandpass";
+  bp.frequency.setValueAtTime(center, when);
+  bp.frequency.linearRampToValueAtTime(center * 1.18, when + dur * 0.45);
+  bp.frequency.linearRampToValueAtTime(center * 0.86, when + dur);
+  bp.Q.value = q;
+  /* wobble the friction filter (stick-slip) */
+  const lfo = ctx.createOscillator();
+  lfo.type = "sine";
+  lfo.frequency.setValueAtTime(14, when);
+  const lfoGain = ctx.createGain();
+  lfoGain.gain.value = 380;
+  lfo.connect(lfoGain);
+  lfoGain.connect(bp.frequency);
+  const hp = ctx.createBiquadFilter();
+  hp.type = "highpass";
+  hp.frequency.value = 1100;
+  const amp = ctx.createGain();
+  amp.gain.setValueAtTime(0.0001, when);
+  amp.gain.exponentialRampToValueAtTime(gain, when + 0.025);
+  amp.gain.setValueAtTime(gain, when + dur * 0.55);
+  amp.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+  /* shimmer flutter */
+  const flutter = ctx.createGain();
+  flutter.gain.value = 0.8;
+  const trem = ctx.createOscillator();
+  trem.type = "sine";
+  trem.frequency.setValueAtTime(11, when);
+  const tremGain = ctx.createGain();
+  tremGain.gain.value = 0.2;
+  trem.connect(tremGain);
+  tremGain.connect(flutter.gain);
+  src.connect(bp);
+  bp.connect(hp);
+  hp.connect(amp);
+  amp.connect(flutter);
+  flutter.connect(bus);
+  src.start(when);
+  src.stop(when + dur + 0.03);
+  lfo.start(when);
+  lfo.stop(when + dur + 0.03);
+  trem.start(when);
+  trem.stop(when + dur + 0.03);
+}
+
 export function unlockAudio() {
   void ensure();
   preloadVoices();
@@ -417,8 +530,13 @@ export function playJump() {
 export function playLand() {
   if (!sfxOn() || !ctx || !sfxBus) return;
   const now = ctx.currentTime;
-  tone(sfxBus, 110, 0.16, "sine", 0.1, now, -55);
-  noise(sfxBus, 0.14, 0.07, now, 260, "lowpass", 0.7);
+  /* heavy suspension landing: body thud + rebound rattle */
+  tone(sfxBus, 98, 0.24, "sine", 0.22, now, -54);
+  tone(sfxBus, 58, 0.36, "triangle", 0.14, now, -16);
+  noise(sfxBus, 0.28, 0.13, now, 220, "lowpass", 0.7);
+  noise(sfxBus, 0.1, 0.055, now + 0.005, 1700, "bandpass", 1.1);
+  tone(sfxBus, 150, 0.07, "triangle", 0.055, now + 0.09, -40);
+  noise(sfxBus, 0.09, 0.045, now + 0.11, 900, "bandpass", 1.4);
 }
 
 export function playSmash() {
@@ -433,20 +551,44 @@ export function playSmash() {
 export function playTurbo() {
   if (!sfxOn() || !ctx || !sfxBus) return;
   const now = ctx.currentTime;
-  tone(sfxBus, 90, 0.5, "sawtooth", 0.075, now, 560);
-  noise(sfxBus, 0.45, 0.085, now, 400, "bandpass", 0.6);
-  noise(sfxBus, 0.14, 0.06, now + 0.3, 1500, "highpass", 0.4);
-  tone(sfxBus, 660, 0.1, "square", 0.035, now + 0.05, 440);
+  /* launch acceleration: exhaust saw + lowpass sweep + turbo jet whistle */
+  const osc = ctx.createOscillator();
+  osc.type = "sawtooth";
+  osc.frequency.setValueAtTime(62, now);
+  osc.frequency.exponentialRampToValueAtTime(215, now + 0.55);
+  const lp = ctx.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.Q.value = 1.2;
+  lp.frequency.setValueAtTime(220, now);
+  lp.frequency.exponentialRampToValueAtTime(2400, now + 0.5);
+  const amp = ctx.createGain();
+  amp.gain.setValueAtTime(0.0001, now);
+  amp.gain.exponentialRampToValueAtTime(0.19, now + 0.05);
+  amp.gain.exponentialRampToValueAtTime(0.0001, now + 0.64);
+  osc.connect(lp);
+  lp.connect(amp);
+  amp.connect(sfxBus);
+  osc.start(now);
+  osc.stop(now + 0.68);
+  tone(sfxBus, 56, 0.5, "sine", 0.18, now, 30);
+  /* jet turbine whistle rising */
+  noiseSweep(sfxBus, now, 0.5, 2400, 6400, 0.08, 4.5);
+  /* air whoosh + ignition pop */
+  noiseSweep(sfxBus, now, 0.42, 420, 3600, 0.09, 1.1);
+  noise(sfxBus, 0.12, 0.07, now + 0.02, 1200, "highpass", 0.6);
+  tone(sfxBus, 780, 0.1, "square", 0.03, now + 0.04, 380);
 }
 
 export function playCrash() {
   if (!sfxOn() || !ctx || !sfxBus) return;
   const now = ctx.currentTime;
-  tone(sfxBus, 90, 0.3, "sine", 0.12, now, -55);
-  noise(sfxBus, 0.36, 0.16, now, 280, "lowpass", 0.7);
-  noise(sfxBus, 0.16, 0.07, now, 2200, "bandpass", 1.4);
-  tone(sfxBus, 340, 0.09, "square", 0.04, now, -180);
-  tone(sfxBus, 510, 0.07, "square", 0.03, now + 0.02, -200);
+  /* short metallic crunch + crumple debris + glancing tire chirp */
+  noise(sfxBus, 0.16, 0.2, now, 2400, "bandpass", 1.6);
+  noise(sfxBus, 0.12, 0.14, now + 0.02, 3800, "highpass", 0.8);
+  tone(sfxBus, 320, 0.1, "square", 0.07, now, -180);
+  tone(sfxBus, 510, 0.08, "square", 0.05, now + 0.02, -230);
+  noise(sfxBus, 0.34, 0.1, now + 0.04, 900, "bandpass", 0.8);
+  skidNoise(sfxBus, now + 0.02, 0.24, 0.075, 2100, 5);
 }
 
 export function playCoin() {
@@ -467,9 +609,12 @@ export function playFuel() {
 export function playBoost() {
   if (!sfxOn() || !ctx || !sfxBus) return;
   const now = ctx.currentTime;
-  tone(sfxBus, 160, 0.22, "sawtooth", 0.055, now, 260);
-  noise(sfxBus, 0.18, 0.045, now, 900, "bandpass", 0.8);
-  tone(sfxBus, 880, 0.08, "square", 0.03, now + 0.05, 660);
+  /* turbo pickup: quick engine swell + jet hiss + bright chime */
+  tone(sfxBus, 140, 0.24, "sawtooth", 0.08, now, 320);
+  noiseSweep(sfxBus, now, 0.24, 900, 4400, 0.07, 2.2);
+  noise(sfxBus, 0.12, 0.05, now, 1400, "highpass", 0.6);
+  tone(sfxBus, 880, 0.09, "square", 0.035, now + 0.05, 660);
+  tone(sfxBus, 1320, 0.12, "triangle", 0.04, now + 0.11);
 }
 
 export function playStripe() {
@@ -500,7 +645,20 @@ export function playPass() {
 
 export function playSkid() {
   if (!sfxOn() || !ctx || !sfxBus) return;
-  noise(sfxBus, 0.3, 0.065, ctx.currentTime, 900, "bandpass", 2);
+  const now = ctx.currentTime;
+  skidNoise(sfxBus, now, 0.5, 0.14, 2050, 5.5);
+  noise(sfxBus, 0.6, 0.06, now + 0.05, 300, "lowpass", 0.6);
+  tone(sfxBus, 210, 0.32, "triangle", 0.05, now, 90);
+}
+
+/** Side-swipe: brief high squeal + light metal scrape (glancing contact, no crash). */
+export function playScrape() {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  skidNoise(sfxBus, now, 0.34, 0.15, 2350, 6);
+  noise(sfxBus, 0.14, 0.1, now, 3600, "bandpass", 2.4);
+  tone(sfxBus, 1320, 0.09, "triangle", 0.04, now, -520);
+  tone(sfxBus, 90, 0.16, "sine", 0.1, now, -30);
 }
 
 export function playTire() {
@@ -567,16 +725,19 @@ export function playCombo(level: number) {
 
 /* New combo / fever / tank / impact SFX */
 
-export function playNearMiss(level: number) {
+export function playNearMiss(level: number, pan = 0) {
   if (!sfxOn() || !ctx || !sfxBus) return;
   const lv = Math.max(1, Math.min(7, level));
   const now = ctx.currentTime;
-  // whoosh
-  noiseSweep(sfxBus, now, 0.26, 320 + lv * 70, 3400 + lv * 320, 0.09, 1.5);
-  // spark crackle
-  for (let i = 0; i < 4 + Math.min(4, lv); i++) {
-    noise(sfxBus, 0.03, 0.05, now + 0.02 + Math.random() * 0.16, 3200 + Math.random() * 3200, "highpass", 0.8);
-  }
+  const dir = pan === 0 ? (lv % 2 === 0 ? 1 : -1) : Math.sign(pan);
+  /* stereo doppler fly-by "휙!" (whooshes across the stereo field) */
+  panSweep(sfxBus, now, 0.3, 1900 + lv * 160, 720 + lv * 40, 0.1, dir * 0.75, -dir * 0.55, "bandpass", 1.5);
+  noiseSweep(sfxBus, now, 0.22, 380 + lv * 60, 2600 + lv * 260, 0.05, 1.2);
+  /* clear chime — risk/reward confirmation */
+  const base = 1046 + lv * 60;
+  tone(sfxBus, base, 0.14, "triangle", 0.055, now + 0.05);
+  tone(sfxBus, base * 1.5, 0.18, "triangle", 0.045, now + 0.1);
+  tone(sfxBus, base * 2, 0.12, "square", 0.018, now + 0.13);
 }
 
 export function playFeverStart() {
@@ -610,20 +771,50 @@ export function playFeverEnd() {
 export function playThud() {
   if (!sfxOn() || !ctx || !sfxBus) return;
   const now = ctx.currentTime;
-  tone(sfxBus, 130, 0.32, "sine", 0.22, now, -85);
-  tone(sfxBus, 62, 0.46, "square", 0.12, now, -18);
-  noise(sfxBus, 0.4, 0.18, now, 180, "lowpass", 0.7);
-  noise(sfxBus, 0.2, 0.08, now, 1200, "bandpass", 1);
+  /* frontal crash body thud: deep 110Hz->28Hz sub drop + lowpass body slam */
+  const sub = ctx.createOscillator();
+  sub.type = "sine";
+  sub.frequency.setValueAtTime(110, now);
+  sub.frequency.exponentialRampToValueAtTime(28, now + 0.38);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.38, now);
+  g.gain.exponentialRampToValueAtTime(0.0001, now + 0.56);
+  sub.connect(g);
+  g.connect(sfxBus);
+  sub.start(now);
+  sub.stop(now + 0.6);
+  tone(sfxBus, 64, 0.46, "square", 0.13, now, -22);
+  noise(sfxBus, 0.42, 0.24, now, 170, "lowpass", 0.7);
+  noise(sfxBus, 0.2, 0.08, now + 0.01, 800, "bandpass", 1.0);
+  tone(sfxBus, 150, 0.2, "triangle", 0.1, now, -90);
 }
 
 export function playCannon() {
   if (!sfxOn() || !ctx || !sfxBus) return;
   const now = ctx.currentTime;
-  tone(sfxBus, 160, 0.28, "sawtooth", 0.16, now, -120);
-  tone(sfxBus, 55, 0.5, "sine", 0.22, now, -25);
-  noise(sfxBus, 0.35, 0.2, now, 900, "bandpass", 0.6);
-  noise(sfxBus, 0.25, 0.12, now, 240, "lowpass", 0.8);
-  tone(sfxBus, 1200, 0.06, "square", 0.04, now, 800);
+  /* tank cannon: sub drop 140->32Hz + noise burst + metallic clank / recoil ring */
+  const sub = ctx.createOscillator();
+  sub.type = "sine";
+  sub.frequency.setValueAtTime(140, now);
+  sub.frequency.exponentialRampToValueAtTime(32, now + 0.55);
+  const subAmp = ctx.createGain();
+  subAmp.gain.setValueAtTime(0.42, now);
+  subAmp.gain.exponentialRampToValueAtTime(0.0001, now + 0.7);
+  sub.connect(subAmp);
+  subAmp.connect(sfxBus);
+  sub.start(now);
+  sub.stop(now + 0.74);
+  tone(sfxBus, 190, 0.3, "sawtooth", 0.19, now, -140);
+  noise(sfxBus, 0.5, 0.26, now, 520, "lowpass", 0.6);
+  noise(sfxBus, 0.34, 0.16, now + 0.02, 1400, "bandpass", 0.7);
+  noise(sfxBus, 0.28, 0.1, now + 0.05, 4200, "highpass", 0.5);
+  /* metallic clank + ring-out */
+  tone(sfxBus, 1860, 0.16, "triangle", 0.05, now + 0.015, -460);
+  tone(sfxBus, 2740, 0.12, "triangle", 0.035, now + 0.02, -680);
+  tone(sfxBus, 3320, 0.22, "triangle", 0.025, now + 0.025, -800);
+  noise(sfxBus, 0.22, 0.05, now + 0.03, 3400, "bandpass", 6);
+  /* recoil thump tail */
+  tone(sfxBus, 68, 0.5, "sine", 0.12, now + 0.12, -22);
 }
 
 export function playExplosion() {
@@ -658,10 +849,12 @@ export function playSportTransform() {
 export function playRamp() {
   if (!sfxOn() || !ctx || !sfxBus) return;
   const now = ctx.currentTime;
-  // spring launch whoosh
-  noiseSweep(sfxBus, now, 0.32, 400, 3600, 0.09, 1.3);
-  tone(sfxBus, 240, 0.28, "triangle", 0.07, now, 720);
-  tone(sfxBus, 480, 0.22, "square", 0.03, now + 0.05, 900);
+  /* springboard launch: thwack + rising air tone + wind whoosh */
+  tone(sfxBus, 130, 0.16, "square", 0.09, now, -50);
+  noise(sfxBus, 0.14, 0.09, now, 700, "lowpass", 0.7);
+  noiseSweep(sfxBus, now, 0.42, 360, 3200, 0.1, 1.2);
+  tone(sfxBus, 220, 0.36, "triangle", 0.07, now + 0.02, 640);
+  tone(sfxBus, 440, 0.3, "sine", 0.04, now + 0.06, 880);
 }
 
 export function playStunt() {
@@ -673,6 +866,30 @@ export function playStunt() {
   noise(sfxBus, 0.35, 0.07, now + 0.02, 3600, "highpass", 0.5);
   [784, 988, 1175, 1568, 1976].forEach((f, i) => tone(sfxBus!, f, 0.16, "square", 0.045, now + 0.06 + i * 0.05));
   tone(sfxBus, 1568, 0.4, "triangle", 0.04, now + 0.34);
+}
+
+let previewCount = 0;
+
+/** Short preview blip when adjusting the SFX volume slider. */
+export function playPreview() {
+  previewCount += 1;
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  [784, 1046, 1318].forEach((f, i) => tone(sfxBus!, f, 0.12, "triangle", 0.055, now + i * 0.055));
+  noise(sfxBus, 0.08, 0.03, now + 0.05, 5200, "highpass", 0.6);
+}
+
+/** Debug/verification snapshot of the mixer graph (no secrets). */
+export function getAudioDebug() {
+  return {
+    ctxState: ctx?.state ?? "none",
+    hasLimiter: Boolean(limiter),
+    masterGain: masterBus?.gain.value ?? null,
+    sfxGain: sfxBus?.gain.value ?? null,
+    bgmGain: bgmBus?.gain.value ?? null,
+    voiceGain: voiceBus?.gain.value ?? null,
+    previewCount,
+  };
 }
 
 export function setFever(on: boolean) {

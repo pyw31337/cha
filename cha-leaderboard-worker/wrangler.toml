@@ -1,0 +1,12 @@
+name = "cha-leaderboard"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# 1) wrangler d1 create cha-leaderboard
+# 2) paste the printed database_id below
+# 3) wrangler d1 execute cha-leaderboard --file=schema.sql --remote
+# 4) wrangler deploy
+[[d1_databases]]
+binding = "DB"
+database_name = "cha-leaderboard"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"

@@ -16,6 +16,7 @@ import {
   playNearMiss,
   playPass,
   playRamp,
+  playScrape,
   playSkid,
   playSmash,
   playSportTransform,
@@ -27,6 +28,7 @@ import {
   playTurbo,
   playVoice,
   getVoiceLog,
+  getVoiceLogDetailed,
   setEngine,
   setFever,
   setHeat,
@@ -110,7 +112,7 @@ export type Actor = {
   alive: boolean;
   kind: ActorKind;
   lane: number;
-  /** Lateral magnet offset (fever coin magnet / explosions). */
+  /** Lateral magnet offset (fever coin magnet / explosions / launched cars). */
   mag: number;
   z: number;
   y: number;
@@ -118,8 +120,13 @@ export type Actor = {
   scored: boolean;
   fly: number;
   flyVy: number;
+  /** Lateral launch speed while flying (m/s). */
   flyVx: number;
+  /** Forward launch speed while flying (m/s, relative to the player). */
+  flyVz: number;
   flySpin: number;
+  /** Closest lateral gap seen while alongside the player (for near-miss judging). */
+  minGap: number;
   seed: number;
 };
 
@@ -148,6 +155,17 @@ export type FxEvent = {
 };
 
 export type Shell = { x: number; y: number; z: number; vz: number; life: number };
+
+export type SkidMark = {
+  /** Absolute road distance (m) of the mark centre — anchored to the road. */
+  s: number;
+  xOff: number;
+  yaw: number;
+  len: number;
+  width: number;
+  life: number;
+  maxLife: number;
+};
 
 export type Spark = {
   x: number;
@@ -265,7 +283,29 @@ export class Sim {
 
   /* impact */
   stun = 0;
+  /** Post-crash body shake timer (0.5s) — visual jitter only, never a roll. */
+  crashShake = 0;
+  /** Crash pitch nod (1 → 0), a small bonnet dip instead of a barrel roll. */
+  nod = 0;
   camPunch = 0;
+  wasStunned = false;
+
+  /* visual skid marks on the asphalt */
+  skidMarks: SkidMark[] = [];
+  private skidT = 0;
+  private skidEmit = 0;
+  /** brief steering wobble after a side scrape (radians, decays) */
+  yawKick = 0;
+  rollKick = 0;
+
+  /* input feel */
+  jumpBuffer = 0;
+  coyote = 0;
+  bufferDir = 0;
+  bufferT = 0;
+  bestBeaten = false;
+  /** Number of HUD store pushes so far (used by automated throttling checks). */
+  hudPushes = 0;
   /** Debug-only showcase camera azimuth (radians, 0 = directly behind). */
   showcaseAz: number | null = null;
 
@@ -305,7 +345,9 @@ export class Sim {
     fly: 0,
     flyVy: 0,
     flyVx: 0,
+    flyVz: 0,
     flySpin: 0,
+    minGap: 999,
     seed: i * 7.13,
   }));
 
@@ -394,6 +436,18 @@ export class Sim {
     this.flare = 0;
     this.flash = 0;
     this.stun = 0;
+    this.crashShake = 0;
+    this.nod = 0;
+    this.wasStunned = false;
+    this.yawKick = 0;
+    this.rollKick = 0;
+    this.skidT = 0;
+    this.skidEmit = 0;
+    this.skidMarks = [];
+    this.jumpBuffer = 0;
+    this.coyote = 0;
+    this.bufferDir = 0;
+    this.bufferT = 0;
     this.camPunch = 0;
     this.showcaseAz = null;
     this.tank = 0;
@@ -487,13 +541,15 @@ export class Sim {
     this.themeFlip = 0;
     this.checkpoints = 0;
     this.nextCp = CHECKPOINT_GAP;
-    this.nextSpawn = 46;
-    this.nextTankAt = 150 + Math.random() * 70;
-    this.nextSportAt = 95 + Math.random() * 40;
-    this.nextRampAt = 105 + Math.random() * 45;
+    this.nextSpawn = 42;
+    /* 0~30s rhythm: first ramp & first transform arrive early, then steady traffic */
+    this.nextTankAt = 150 + Math.random() * 50;
+    this.nextSportAt = 135 + Math.random() * 35;
+    this.nextRampAt = 92 + Math.random() * 22;
     this.shells = [];
     this.fx = [];
     this.result = null;
+    this.bestBeaten = false;
     this.wasSlip = false;
     this.slipCalloutLock = 0;
     this.calloutSeq += 1;
@@ -508,17 +564,28 @@ export class Sim {
 
   /* ------------------------- input -------------------------------- */
 
-  nudge(dir: number) {
-    if (this.status !== "play") return;
-    if (this.driftT > 0) return;
+  /** Apply a lane-change step if the car is free to steer. */
+  private applyLane(dir: number) {
     const next = clampValue(this.laneTarget + dir, -2, 2);
-    if (next === this.laneTarget) return;
+    if (next === this.laneTarget) return false;
     this.laneTarget = next;
     this.squash = 0.94;
     if (this.grounded) {
       playLane();
       this.emitTireSmoke();
     }
+    return true;
+  }
+
+  nudge(dir: number) {
+    if (this.status !== "play") return;
+    if (this.driftT > 0) {
+      /* pre-input buffer: remember the steer and apply it as soon as the slide ends */
+      this.bufferDir = dir;
+      this.bufferT = 0.35;
+      return;
+    }
+    this.applyLane(dir);
   }
 
   pressJump() {
@@ -528,7 +595,15 @@ export class Sim {
       return;
     }
     this.jumpHeld = true;
-    if (this.grounded && this.y <= 0.06) this.doJump();
+    /* jump input buffer + coyote time: pressing just before landing / just after
+       leaving the ground still produces a jump on the first valid frame */
+    if (this.grounded && this.y <= 0.06) {
+      this.doJump();
+    } else if (this.coyote > 0 && !this.stunt) {
+      this.doJump();
+    } else {
+      this.jumpBuffer = 0.14;
+    }
   }
 
   releaseJump() {
@@ -564,6 +639,8 @@ export class Sim {
     this.grounded = false;
     this.airTime = 0;
     this.squash = 0.84;
+    this.jumpBuffer = 0;
+    this.coyote = 0;
     playJump();
     this.emitDustBurst(5);
   }
@@ -578,11 +655,16 @@ export class Sim {
     this.flash = Math.max(0, this.flash - dt * 2.4);
     this.themeFlip = Math.max(0, this.themeFlip - dt * 0.8);
     this.camPunch = Math.max(0, this.camPunch - dt * 4.5);
+    this.crashShake = Math.max(0, this.crashShake - dt);
+    this.nod += (0 - this.nod) * (1 - Math.exp(-9 * dt));
     this.tankRecoil = Math.max(0, this.tankRecoil - dt * 5.5);
     this.cannonFlash = Math.max(0, this.cannonFlash - dt * 7);
     this.feverMix += ((this.fever ? 1 : 0) - this.feverMix) * (1 - Math.exp(-6 * dt));
     this.squash += (1 - this.squash) * (1 - Math.exp(-10 * dt));
     this.wreck = Math.max(0, this.wreck - dt);
+    this.yawKick += (0 - this.yawKick) * (1 - Math.exp(-8 * dt));
+    this.rollKick += (0 - this.rollKick) * (1 - Math.exp(-7 * dt));
+    this.stepSkidMarks(dt);
     this.stepFloaters(dt);
     this.stepSparks(dt);
     this.stepShells(dt);
@@ -650,6 +732,50 @@ export class Sim {
     if (this.stun > 0) this.stun -= dt;
     this.comboIdle += dt;
 
+    /* lane-change pre-input buffer (applied the moment steering is free) */
+    if (this.bufferT > 0) {
+      this.bufferT -= dt;
+      if (this.bufferT <= 0) {
+        this.bufferDir = 0;
+      } else if (this.driftT <= 0) {
+        const dir = this.bufferDir;
+        this.bufferDir = 0;
+        this.bufferT = 0;
+        this.applyLane(dir);
+      }
+    }
+
+    /* skid-mark trail emission while sliding / scraping / braking hard */
+    if (this.skidT > 0) {
+      this.skidT -= dt;
+      this.skidEmit -= dt;
+      if (this.skidEmit <= 0) {
+        this.skidEmit = 0.045;
+        this.pushSkidPair();
+      }
+    } else {
+      this.skidEmit = 0;
+    }
+
+    /* jump coyote time + buffered landing jump */
+    if (this.grounded) this.coyote = 0.1;
+    else this.coyote = Math.max(0, this.coyote - dt);
+    if (this.jumpBuffer > 0) {
+      this.jumpBuffer -= dt;
+      if (this.grounded && this.y <= 0.06 && !this.tank) this.doJump();
+    }
+
+    /* new best score callout during the run (once per run) */
+    if (!this.bestBeaten) {
+      const best = useGarage.getState().best;
+      if (best > 0 && this.scoreValue() > best) {
+        this.bestBeaten = true;
+        this.floater("최고기록 경신!", 0, "gold");
+        this.flash = Math.max(this.flash, 0.35);
+        playVoice("cp");
+      }
+    }
+
     /* fever timer */
     if (this.fever) {
       this.feverT -= dt;
@@ -709,14 +835,17 @@ export class Sim {
       if (this.driftT <= 0) this.driftDir = 0;
     } else {
       const before = this.x;
-      this.x += (this.laneTarget * LANE_W - this.x) * (1 - Math.exp(-14 * dt));
+      const snap = this.stun > 0 ? 9 : 17;
+      this.x += (this.laneTarget * LANE_W - this.x) * (1 - Math.exp(-snap * dt));
       vx = (this.x - before) / dt;
     }
     this.lane = clampValue(Math.round(this.x / LANE_W), -2, 2);
-    const rollTarget = clampValue(-vx * 0.03, -0.34, 0.34);
-    this.roll += (rollTarget - this.roll) * (1 - Math.exp(-11 * dt));
-    const yawTarget = clampValue(-vx * 0.024, -0.3, 0.3);
-    this.steerYaw += (yawTarget - this.steerYaw) * (1 - Math.exp(-14 * dt));
+    /* while stunned the body just shudders — no steer-induced roll */
+    const rollTarget =
+      this.stun > 0 || this.crashShake > 0 ? 0 : clampValue(-vx * 0.03 + this.rollKick, -0.34, 0.34);
+    this.roll += (rollTarget - this.roll) * (1 - Math.exp(-(this.stun > 0 ? 22 : 11) * dt));
+    const yawTarget = clampValue(-vx * 0.024 + this.yawKick, -0.42, 0.42);
+    this.steerYaw += (yawTarget - this.steerYaw) * (1 - Math.exp(-16 * dt));
 
     /* jump physics */
     if (!this.jumpHeld && this.vy > 4 && !this.stunt) this.vy -= 30 * dt;
@@ -731,6 +860,7 @@ export class Sim {
         this.grounded = true;
         this.airTime = 0;
         if (landedAir > 0.16) this.onLand(landedAir);
+        if (this.jumpBuffer > 0 && !this.stunt && this.stun <= 0) this.doJump();
       }
     }
 
@@ -759,9 +889,15 @@ export class Sim {
     let accel = this.boost > 0 ? 4.4 : 2.9;
     if (this.sport > 0) accel = Math.max(accel, 6.2);
     if (this.stun > 0) {
-      target *= 0.45;
-      accel = 1.7;
+      /* crash recovery: brief stagger (0.5s) then re-accelerate */
+      target *= 0.32;
+      accel = 1.15;
+    } else if (this.crashShake > 0) {
+      accel = 1.8;
+    } else if (this.stun <= 0 && this.wasStunned) {
+      accel = 3.4;
     }
+    this.wasStunned = this.stun > 0;
     this.speed += (target - this.speed) * (1 - Math.exp(-accel * dt));
     if (this.boost > 0) {
       this.boost -= dt;
@@ -805,7 +941,8 @@ export class Sim {
       }
       if (this.distance >= this.nextSpawn) {
         this.spawnGroup(false);
-        const spacing = Math.max(17, 29 - this.speed * 0.2);
+        const base = this.distance < 260 ? 21 : 29;
+        const spacing = Math.max(15, base - this.speed * 0.2);
         this.nextSpawn = this.distance + spacing;
       }
     }
@@ -824,17 +961,16 @@ export class Sim {
     this.squash = 1.08;
     this.camPunch = Math.max(this.camPunch, 0.5);
     this.floater("터보!", 0, "turbo");
-    this.burst(this.x - 0.7, 0.5, 1.9, 10, { color: 1, speed: 7, up: 5, life: 0.4, size: 0.36 });
-    this.burst(this.x + 0.7, 0.5, 1.9, 10, { color: 1, speed: 7, up: 5, life: 0.4, size: 0.36 });
-    this.burst(this.x, 0.6, 1.6, 8, { color: 8, speed: 6, up: 5, life: 0.4, size: 0.3 });
-    this.fxPush("turbo", 0.9, 1, 0);
+    this.burst(this.x - 0.7, 0.5, 1.9, 5, { color: 1, speed: 7, up: 5, life: 0.35, size: 0.3 });
+    this.burst(this.x + 0.7, 0.5, 1.9, 5, { color: 1, speed: 7, up: 5, life: 0.35, size: 0.3 });
+    this.burst(this.x, 0.6, 1.6, 4, { color: 8, speed: 6, up: 5, life: 0.35, size: 0.26 });
+    this.fxPush("turbo", 0.45, 1, 0);
     if (this.combo >= 4 && !this.fever) {
       this.startFever(4.5);
     } else {
       this.popCallout("터보!", "turbo", 1.05);
     }
     playTurbo();
-    playVoice("turbo");
   }
 
   private startFever(dur = 6) {
@@ -845,11 +981,11 @@ export class Sim {
       this.flash = Math.max(this.flash, 0.65);
       this.shake = Math.max(this.shake, 0.5);
       this.camPunch = 1;
-      this.fxPush("fever", 1.15, 10, 0);
-      this.confetti(this.x, 1.2, -1, 18);
-      this.burst(this.x, 1.0, 0, 28, { color: 1, speed: 12, up: 10, life: 0.7, size: 0.42 });
-      this.burst(this.x, 1.0, 0, 16, { color: 8, speed: 11, up: 9, life: 0.7, size: 0.4 });
-      this.burst(this.x, 1.0, 0, 12, { color: 10, speed: 11, up: 9, life: 0.7, size: 0.36 });
+      this.fxPush("fever", 0.62, 10, 0);
+      this.confetti(this.x, 1.2, -1, 7);
+      this.burst(this.x, 1.0, 0, 12, { color: 1, speed: 11, up: 9, life: 0.6, size: 0.36 });
+      this.burst(this.x, 1.0, 0, 7, { color: 8, speed: 10, up: 8, life: 0.6, size: 0.34 });
+      this.burst(this.x, 1.0, 0, 5, { color: 10, speed: 10, up: 8, life: 0.6, size: 0.3 });
       playFeverStart();
       playVoice("turbo");
     }
@@ -882,11 +1018,11 @@ export class Sim {
     this.shake = Math.max(this.shake, 0.65);
     this.camPunch = 1;
     this.popCallout("탱크 변신!", "tank", 1.5);
-    this.fxPush("tank", 1.1, 8, 0);
-    this.confetti(this.x, 1.2, -0.5, 20);
-    this.burst(this.x, 1.0, -0.4, 30, { color: 8, speed: 12, up: 9, life: 0.7, size: 0.44 });
-    this.burst(this.x, 1.0, -0.4, 22, { color: 1, speed: 12, up: 10, life: 0.65, size: 0.4 });
-    this.emitDustBurst(14);
+    this.fxPush("tank", 0.62, 8, 0);
+    this.confetti(this.x, 1.2, -0.5, 7);
+    this.burst(this.x, 1.0, -0.4, 12, { color: 8, speed: 11, up: 8, life: 0.6, size: 0.38 });
+    this.burst(this.x, 1.0, -0.4, 9, { color: 1, speed: 11, up: 9, life: 0.55, size: 0.34 });
+    this.emitDustBurst(7);
     playTankTransform();
     playVoice("turbo");
     this.pushHud(true);
@@ -902,10 +1038,10 @@ export class Sim {
     this.shake = Math.max(this.shake, 0.45);
     this.shells.push({ x: this.x, y: 1.9, z: -3.0, vz: -150, life: 0.42 });
     if (this.shells.length > 5) this.shells.shift();
-    this.burst(this.x, 1.9, -3.2, 16, { color: 8, speed: 8, up: 5, life: 0.5, size: 0.42 });
-    this.burst(this.x, 1.9, -3.2, 14, { color: 1, speed: 10, up: 6, life: 0.4, size: 0.38 });
-    this.burst(this.x, 1.9, -3.2, 10, { color: 0, speed: 12, up: 7, life: 0.3, size: 0.3 });
-    this.fxPush("cannon", 0.9, 1, 0);
+    this.burst(this.x, 1.9, -3.2, 9, { color: 8, speed: 8, up: 5, life: 0.45, size: 0.36 });
+    this.burst(this.x, 1.9, -3.2, 8, { color: 1, speed: 9, up: 6, life: 0.38, size: 0.34 });
+    this.burst(this.x, 1.9, -3.2, 5, { color: 0, speed: 11, up: 7, life: 0.28, size: 0.28 });
+    this.fxPush("cannon", 0.5, 1, 0);
     playCannon();
 
     /* blast every solid ahead within the cannon cone */
@@ -928,20 +1064,21 @@ export class Sim {
     const ax = a.lane * LANE_W + a.mag;
     const side = ax - this.x >= 0 ? 1 : -1;
     a.scored = true;
-    a.fly = 1.3 + Math.random() * 0.4;
-    a.flyVy = 14 + Math.random() * 7;
-    a.flyVx = side * (3 + Math.random() * 5) + (Math.random() - 0.5) * 4;
+    a.fly = 1.15 + Math.random() * 0.3;
+    a.flyVy = 13 + Math.random() * 6;
+    a.flyVz = 14 + Math.random() * 10;
+    a.flyVx = side * (4 + Math.random() * 5) + (Math.random() - 0.5) * 3;
     a.flySpin = (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 8);
     this.smash += 1;
     this.passes += 1;
     this.points += 700;
     this.floater("+700", (a.lane / 2) * 0.55, "score");
-    this.burst(ax, 0.9, a.z, 26, { color: 1, speed: 13, up: 11, life: 0.65, size: 0.44 });
-    this.burst(ax, 0.9, a.z, 16, { color: 8, speed: 12, up: 10, life: 0.65, size: 0.44 });
-    this.burst(ax, 0.9, a.z, 12, { color: 9, speed: 14, up: 11, life: 0.6, size: 0.4 });
-    this.burst(ax, 0.9, a.z, 8, { color: 2, speed: 10, up: 9, life: 0.5, size: 0.32 });
-    this.confetti(ax, 1.1, a.z, 8);
-    this.fxPush("explode", 0.8, 1, a.lane - this.lane);
+    this.burst(ax, 0.9, a.z, 10, { color: 1, speed: 12, up: 10, life: 0.55, size: 0.36 });
+    this.burst(ax, 0.9, a.z, 7, { color: 8, speed: 11, up: 9, life: 0.55, size: 0.36 });
+    this.burst(ax, 0.9, a.z, 5, { color: 9, speed: 13, up: 10, life: 0.5, size: 0.32 });
+    this.burst(ax, 0.9, a.z, 3, { color: 2, speed: 9, up: 8, life: 0.45, size: 0.28 });
+    this.confetti(ax, 1.1, a.z, 4);
+    this.fxPush("explode", 0.5, 1, a.lane - this.lane);
     this.shake = Math.max(this.shake, 0.55);
     this.flare = Math.min(1, this.flare + 0.35);
     playExplosion();
@@ -979,11 +1116,11 @@ export class Sim {
       this.camPunch = 1;
       this.shake = Math.max(this.shake, 0.6);
       this.flash = Math.max(this.flash, 0.4);
-      this.fxPush("stunt", 1.1, 2, 0);
-      this.burst(this.x, 0.5, 0, 28, { color: 2, speed: 13, up: 10, life: 0.65, size: 0.42 });
-      this.burst(this.x, 0.5, 0, 16, { color: 8, speed: 12, up: 9, life: 0.65, size: 0.42 });
-      this.burst(this.x, 0.5, 0, 12, { color: 11, speed: 12, up: 9, life: 0.6, size: 0.36 });
-      this.confetti(this.x, 0.9, 0, 12);
+      this.fxPush("stunt", 0.62, 2, 0);
+      this.burst(this.x, 0.5, 0, 12, { color: 2, speed: 12, up: 9, life: 0.55, size: 0.34 });
+      this.burst(this.x, 0.5, 0, 7, { color: 8, speed: 11, up: 8, life: 0.55, size: 0.34 });
+      this.burst(this.x, 0.5, 0, 5, { color: 11, speed: 11, up: 8, life: 0.5, size: 0.3 });
+      this.confetti(this.x, 0.9, 0, 5);
       playStunt();
     }
     if (airTime < 0.22) return;
@@ -1002,9 +1139,9 @@ export class Sim {
       this.shake = Math.max(this.shake, 0.55);
       this.hitstop = Math.max(this.hitstop, 0.045);
       this.flare = Math.min(1, this.flare + 0.4);
-      this.confetti(this.x, 0.7, 0, 8 + smashed * 2);
+      this.confetti(this.x, 0.7, 0, 3 + smashed);
       this.popCallout("스매시!", "smash", 0.95);
-      this.fxPush("smash", 0.8, 1, 0);
+      this.fxPush("smash", 0.45, 1, 0);
     }
   }
 
@@ -1012,11 +1149,13 @@ export class Sim {
     for (const a of this.actors) {
       if (!a.alive) continue;
       if (a.fly > 0) {
+        /* launched vehicle: tumbles away ahead of the player, laterally and upward */
         a.fly -= dt;
-        a.z += stepDist * 0.9 + a.flyVx * dt * 0.35;
+        a.z -= a.flyVz * dt;
+        a.mag += a.flyVx * dt;
         a.y += a.flyVy * dt;
         a.flyVy -= 26 * dt;
-        if (a.fly <= 0 || a.y < -3) {
+        if (a.fly <= 0 || a.y < -3 || a.z < -160) {
           a.alive = false;
           a.fly = 0;
           a.y = 0;
@@ -1037,9 +1176,18 @@ export class Sim {
       }
       this.collide(a, before);
       if (this.status !== "play") return;
-      if (a.alive && !a.scored && before < 0.2 && a.z >= 0.2) this.considerGraze(a);
+      /* near-miss judging: track the closest gap while the vehicle is alongside,
+         and award it only once the vehicle has fully passed behind the car
+         (a frontal overlap is always a crash, never a graze) */
+      if (a.alive && !a.scored && a.fly <= 0 && isVehicleKind(a.kind) && a.z > -2.6 && a.z < 2.6) {
+        const gap = Math.abs(a.lane * LANE_W + a.mag - this.x);
+        if (gap < a.minGap) a.minGap = gap;
+      }
       if (a.alive && a.z > 2.4) {
-        if (isVehicleKind(a.kind) && !a.scored) this.awardPass(a);
+        if (isVehicleKind(a.kind) && !a.scored && a.fly <= 0) {
+          this.considerGraze(a);
+          if (!a.scored) this.awardPass(a);
+        }
         a.alive = false;
       }
     }
@@ -1169,6 +1317,8 @@ export class Sim {
       this.driftT = 0.64;
       this.driftDir = Math.random() < 0.5 ? -1 : 1;
       this.roll = 0.3 * this.driftDir;
+      this.skidT = 0.66;
+      this.skidEmit = 0;
       this.floater("미끄러짐!", 0, "air");
       this.shake = Math.max(this.shake, 0.4);
       this.emitTireSmoke();
@@ -1202,16 +1352,31 @@ export class Sim {
       return;
     }
 
-    /* crash — heavy impact physics: car launches ahead, player staggers to a stop */
+    /* crash — forward impact physics:
+       - the player's car NEVER rolls/spins: stunt is cancelled and roll is pinned to 0;
+         only a small pitch nod + 0.5s body shudder are shown
+       - the struck car ahead is launched away (forward + lateral + spin)
+       - player speed drops to ~16~18% instantly, hitstop 58~68ms, then re-accelerates */
     this.stunt = null;
+    this.stuntT = 0;
+    this.roll = 0;
+    this.driftT = 0;
+    this.driftDir = 0;
+    this.bufferDir = 0;
+    this.bufferT = 0;
+    this.jumpBuffer = 0;
+    this.coyote = 0;
     const heavy = kind === "truck" || kind === "barrier";
     a.scored = true;
-    a.fly = 1.1 + Math.random() * 0.35;
-    a.flyVy = 6.8 + Math.random() * 3.4 + Math.min(3.5, this.speed * 0.06);
+    a.fly = 1.15 + Math.random() * 0.3;
+    a.flyVy = 9.2 + Math.random() * 3.6 + Math.min(4, this.speed * 0.07);
+    a.flyVz = 16 + this.speed * 0.32 + Math.random() * 7 + (heavy ? 4 : 0);
     const dirX = ax - this.x >= 0 ? 1 : -1;
-    a.flyVx = dirX * (2.5 + Math.random() * 3.5) + (this.x - ax) * 0.6;
-    a.flySpin = (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 5);
-    this.wreck = 0.72;
+    a.flyVx = dirX * (5 + Math.random() * 5) + (this.x - ax) * 0.8;
+    a.flySpin = (Math.random() < 0.5 ? -1 : 1) * (9 + Math.random() * 5);
+    this.wreck = 0.5;
+    this.crashShake = 0.5;
+    this.nod = 1;
     this.combo = 0;
     this.comboLeft = 0;
     this.fever = false;
@@ -1224,19 +1389,22 @@ export class Sim {
     setHeat(0);
     const hit = kind === "truck" ? 24 : kind === "barrier" ? 10 : kind === "police" || kind === "ambulance" ? 17 : 15;
     this.fuel = Math.max(0, this.fuel - hit);
-    this.hitstop = Math.max(this.hitstop, heavy ? 0.05 : 0.04);
-    this.speed = Math.max(5, this.speed * (heavy ? 0.2 : 0.26));
-    this.stun = 0.42;
+    this.hitstop = Math.max(this.hitstop, heavy ? 0.068 : 0.058);
+    /* speed drops instantly to 15~18% of current speed */
+    this.speed = Math.max(4, this.speed * (heavy ? 0.18 : 0.16));
+    this.stun = 0.5;
+    this.skidT = 0.6;
+    this.skidEmit = 0;
     this.shake = 1.0;
     this.squash = 0.8;
     this.camPunch = 1;
     this.flare = Math.max(this.flare, 0.6);
     this.popCallout("쿵!", "crash", 0.95);
-    this.burst(this.x, 0.8, -0.4, 26, { color: 1, speed: 12, up: 10, life: 0.6, size: 0.4 });
-    this.burst(this.x, 0.8, -0.4, 16, { color: 8, speed: 10, up: 8, life: 0.6, size: 0.36 });
-    this.burst(ax, 0.9, a.z, 14, { color: 2, speed: 9, up: 8, life: 0.5, size: 0.32 });
-    this.confetti(this.x, 0.8, 0.5, 6);
-    this.fxPush("crash", heavy ? 1.15 : 0.9, 1, a.lane - this.lane);
+    this.burst(this.x, 0.8, -0.4, 13, { color: 1, speed: 11, up: 9, life: 0.55, size: 0.36 });
+    this.burst(this.x, 0.8, -0.4, 9, { color: 8, speed: 9, up: 7, life: 0.55, size: 0.32 });
+    this.burst(ax, 0.9, a.z, 8, { color: 2, speed: 9, up: 8, life: 0.45, size: 0.3 });
+    this.confetti(this.x, 0.8, 0.5, 3);
+    this.fxPush("crash", heavy ? 0.72 : 0.58, 1, a.lane - this.lane);
     playCrash();
     playThud();
     if (this.fuel <= 0) this.gameOver();
@@ -1244,11 +1412,12 @@ export class Sim {
 
   private smashActor(a: Actor, pts: number, source: "land" | "boost" | "jump" | "tank") {
     a.scored = true;
-    a.fly = 1.05 + Math.random() * 0.35 + (source === "tank" ? 0.25 : 0);
-    a.flyVy = 8.4 + Math.random() * 4.6 + (source === "tank" ? 3.5 : 0);
+    a.fly = 1.12 + Math.random() * 0.28 + (source === "tank" ? 0.2 : 0);
+    a.flyVy = 8.6 + Math.random() * 4.2 + (source === "tank" ? 3.5 : 0);
+    a.flyVz = 10 + (source === "tank" ? 16 : 6) + Math.random() * 6;
     const side = a.lane * LANE_W + a.mag - this.x >= 0 ? 1 : -1;
-    a.flyVx = (Math.random() - 0.5) * 5 + (a.lane * LANE_W - this.x) * (source === "tank" ? 1.3 : 0.5) + (source === "tank" ? side * 3.5 : 0);
-    a.flySpin = (Math.random() < 0.5 ? -1 : 1) * (source === "tank" ? 9 + Math.random() * 5 : 5 + Math.random() * 5);
+    a.flyVx = side * (2.5 + Math.random() * 3.5) + (a.lane * LANE_W - this.x) * (source === "tank" ? 1.3 : 0.5) + (source === "tank" ? side * 3.5 : 0);
+    a.flySpin = (Math.random() < 0.5 ? -1 : 1) * (source === "tank" ? 9 + Math.random() * 5 : 6 + Math.random() * 5);
     this.smash += 1;
     this.passes += 1;
     const mult = this.fever ? 2.5 : 1;
@@ -1256,10 +1425,10 @@ export class Sim {
     this.points += gain;
     this.floater(`+${gain}`, (a.lane / 2) * 0.55, "score");
     this.flare = Math.min(1, this.flare + 0.35);
-    this.burst(a.lane * LANE_W, 0.9, a.z, source === "tank" ? 22 : 16, { color: 1, speed: 10, up: 9, life: 0.55, size: 0.38 });
-    this.burst(a.lane * LANE_W, 0.9, a.z, 8, { color: 8, speed: 9, up: 8, life: 0.5, size: 0.34 });
-    this.confetti(a.lane * LANE_W, 1, a.z, 6);
-    this.fxPush("smash", source === "tank" ? 0.7 : 0.5, 1, a.lane - this.lane);
+    this.burst(a.lane * LANE_W, 0.9, a.z, source === "tank" ? 12 : 8, { color: 1, speed: 9, up: 8, life: 0.5, size: 0.32 });
+    this.burst(a.lane * LANE_W, 0.9, a.z, 5, { color: 8, speed: 8, up: 7, life: 0.45, size: 0.28 });
+    this.confetti(a.lane * LANE_W, 1, a.z, 3);
+    this.fxPush("smash", source === "tank" ? 0.45 : 0.34, 1, a.lane - this.lane);
     playSmash();
     if (source === "boost") this.hitstop = Math.max(this.hitstop, 0.05);
     const label = source === "boost" ? "터보 돌파!" : source === "tank" ? "탱크 돌파!" : "스매시!";
@@ -1306,28 +1475,27 @@ export class Sim {
       this.shake = Math.max(this.shake, 0.5);
       this.flash = Math.max(this.flash, 0.35);
       this.flame(this.x, zSrc);
-      this.burst(ax, 0.7, zSrc, 26, { color: 1, speed: 12, up: 10, life: 0.6, size: 0.42 });
-      this.burst(ax, 0.7, zSrc, 16, { color: 2, speed: 11, up: 9, life: 0.55, size: 0.36 });
-      this.burst(ax, 0.7, zSrc, 16, { color: 8, speed: 11, up: 9, life: 0.6, size: 0.44 });
-      this.burst(ax, 0.7, zSrc, 16, { color: 9, speed: 13, up: 10, life: 0.55, size: 0.38 });
-      this.confetti(ax, 0.9, zSrc, 10);
-      this.fxPush("combo", 1.0 + (level - 5) * 0.18, 10, side);
-      playNearMiss(level);
+      this.burst(ax, 0.7, zSrc, 10, { color: 1, speed: 11, up: 9, life: 0.5, size: 0.36 });
+      this.burst(ax, 0.7, zSrc, 6, { color: 2, speed: 10, up: 8, life: 0.45, size: 0.3 });
+      this.burst(ax, 0.7, zSrc, 5, { color: 8, speed: 10, up: 8, life: 0.5, size: 0.34 });
+      this.confetti(ax, 0.9, zSrc, 4);
+      this.fxPush("combo", 0.5 + (level - 5) * 0.08, 10, side);
+      playNearMiss(level, side);
     } else if (level >= 3) {
       this.hitstop = Math.max(this.hitstop, 0.02);
       this.camPunch = Math.min(1.2, this.camPunch + 0.5);
       this.shake = Math.max(this.shake, 0.3);
       this.flame(this.x, zSrc);
-      this.burst(ax, 0.7, zSrc, 16, { color: 1, speed: 10, up: 8, life: 0.5, size: 0.36 });
-      this.burst(ax, 0.7, zSrc, 10, { color: 9, speed: 11, up: 8, life: 0.5, size: 0.34 });
-      this.burst(ax, 0.7, zSrc, 8, { color: 8, speed: 9, up: 7, life: 0.5, size: 0.34 });
-      this.fxPush("combo", 0.62, 1, side);
-      playNearMiss(level);
+      this.burst(ax, 0.7, zSrc, 7, { color: 1, speed: 9, up: 7, life: 0.45, size: 0.3 });
+      this.burst(ax, 0.7, zSrc, 4, { color: 9, speed: 10, up: 7, life: 0.45, size: 0.28 });
+      this.burst(ax, 0.7, zSrc, 3, { color: 8, speed: 8, up: 6, life: 0.45, size: 0.28 });
+      this.fxPush("combo", 0.32, 1, side);
+      playNearMiss(level, side);
     } else {
-      this.burst(ax, 0.7, zSrc, 9, { color: 2, speed: 7, up: 6, life: 0.4, size: 0.3 });
-      this.burst(ax, 0.7, zSrc, 6, { color: 8, speed: 7, up: 6, life: 0.45, size: 0.3 });
-      this.fxPush("graze", 0.38, 2, side);
-      playNearMiss(level);
+      this.burst(ax, 0.7, zSrc, 4, { color: 2, speed: 7, up: 6, life: 0.35, size: 0.26 });
+      this.burst(ax, 0.7, zSrc, 3, { color: 8, speed: 7, up: 6, life: 0.4, size: 0.26 });
+      this.fxPush("graze", 0.2, 2, side);
+      playNearMiss(level, side);
     }
 
     /* fever gauge + auto fever at combo 4+ or full gauge */
@@ -1337,28 +1505,54 @@ export class Sim {
     }
 
     playCombo(level);
-    playVoice(COMBO_VOICE[level] ?? "combo7");
+    /* Cheer voice is reserved for big beats: combo ×5, ×10, ×15, ×20… */
+    if (this.combo >= 5 && this.combo % 5 === 0) {
+      const slot = Math.min(7, 4 + Math.floor(this.combo / 5));
+      playVoice(COMBO_VOICE[slot] ?? "combo7");
+    }
     setHeat(this.combo);
-    this.pushHud(true);
     void source;
   }
 
+  /** Near-miss ("아슬아슬!") judge — called only after the vehicle has fully passed. */
   private considerGraze(a: Actor) {
     if (a.scored || !a.alive || a.fly > 0) return;
     if (!isVehicleKind(a.kind)) return;
-    const gap = Math.abs(a.lane * LANE_W + a.mag - this.x);
+    const gap = a.minGap;
     const hit = LANE_W * (a.kind === "truck" ? 0.62 : 0.48);
-    const close = LANE_W * 1.62;
+    const close = hit + LANE_W * 0.95;
     if (gap <= hit || gap > close) return;
     a.scored = true;
     const tightness = clampValue(1 - (gap - hit) / (close - hit), 0, 1);
     this.passes += 1;
+    const razor = tightness >= 0.68;
     const slipBonus = this.slip ? 80 : 0;
     if (slipBonus) {
       this.points += slipBonus;
       this.floater(`슬립 보너스 +${slipBonus}`, 0, "air");
     }
-    this.addCombo(a, tightness, false);
+    const scrape = tightness >= 0.86;
+    if (razor) {
+      this.points += 120;
+      this.floater(scrape ? "스침! 아슬아슬! +120" : "아슬아슬! +120", (a.lane / 2) * 0.5, "gold");
+      this.flash = Math.max(this.flash, 0.28);
+      this.shake = Math.max(this.shake, 0.32);
+      this.camPunch = Math.min(1.2, this.camPunch + 0.35);
+      this.hitstop = Math.max(this.hitstop, 0.022);
+      this.fxPush("graze", 0.45, 2, a.lane - this.lane);
+    }
+    if (scrape) {
+      /* glancing side-swipe: tire squeal + skid marks + brief wobble, never a crash */
+      const dir = a.lane - this.lane >= 0 ? -1 : 1;
+      this.yawKick = dir * 0.26;
+      this.rollKick = dir * 0.12;
+      this.skidT = Math.max(this.skidT, 0.3);
+      this.skidEmit = 0;
+      this.shake = Math.max(this.shake, 0.5);
+      this.squash = 0.9;
+      playScrape();
+    }
+    this.addCombo(a, tightness, false, scrape ? "스침!" : razor ? "아슬아슬!" : undefined);
   }
 
   private awardPass(a: Actor) {
@@ -1379,10 +1573,10 @@ export class Sim {
     this.shake = Math.max(this.shake, 0.35);
     this.floater("CHECKPOINT +800", 0, "fuel");
     this.popCallout("체크포인트!", "cp", 1.6);
-    this.confetti(this.x, 1.4, -1, 22);
-    this.burst(this.x, 1.2, -1, 24, { color: 2, speed: 12, up: 10, life: 0.8, size: 0.4 });
-    this.burst(this.x, 1.2, -1, 14, { color: 8, speed: 11, up: 10, life: 0.8, size: 0.4 });
-    this.fxPush("checkpoint", 1.0, 2, 0);
+    this.confetti(this.x, 1.4, -1, 9);
+    this.burst(this.x, 1.2, -1, 11, { color: 2, speed: 11, up: 9, life: 0.7, size: 0.34 });
+    this.burst(this.x, 1.2, -1, 7, { color: 8, speed: 10, up: 9, life: 0.7, size: 0.34 });
+    this.fxPush("checkpoint", 0.6, 2, 0);
     playCheckpoint();
     playVoice("cp");
     setMusicTheme(this.theme);
@@ -1447,23 +1641,36 @@ export class Sim {
     a.fly = 0;
     a.flyVy = 0;
     a.flyVx = 0;
+    a.flyVz = 0;
     a.flySpin = 0;
+    a.minGap = 999;
     a.seed = Math.random() * 100;
     return a;
   }
 
   private seedRoad() {
-    this.placeAt("coin", 0, -22);
-    this.placeAt("coin", 0, -25.5);
-    this.placeAt("coin", 0, -29);
-    this.placeAt("stripe", 0, -37);
-    this.placeAt("car", -2, -34, 0);
-    this.placeAt("car", 2, -40, 1);
-    this.placeAt("fuel", 1, -50);
-    this.placeAt("truck", -1, -58);
-    this.placeAt("box", 2, -62);
-    this.placeAt("car", 1, -72, 3);
-    this.placeAt("car", -2, -80, 4);
+    /* 0~30s rhythm: coin line → sports pickup → first ramp + airborne coins →
+       landing smash → tank pickup — no dead air at the start */
+    this.placeAt("coin", 0, -15);
+    this.placeAt("coin", 0, -18.2);
+    this.placeAt("coin", 0, -21.4);
+    this.placeAt("coin", 0, -24.6);
+    this.placeAt("stripe", 0, -32);
+    this.placeAt("sportItem", -1, -40);
+    this.placeAt("car", 2, -46, 0);
+    this.placeAt("car", -2, -54, 1);
+    this.placeAt("ramp", 1, -60);
+    /* airborne coin arc over the ramp landing */
+    this.placeAt("coin", 1, -72, 0, 0.85);
+    this.placeAt("coin", 1, -79, 0, 1.55);
+    this.placeAt("coin", 1, -86, 0, 2.0);
+    this.placeAt("coin", 1, -93, 0, 1.55);
+    this.placeAt("coin", 1, -100, 0, 0.85);
+    this.placeAt("car", 1, -99, 3);
+    this.placeAt("fuel", 0, -84);
+    this.placeAt("truck", -1, -108);
+    this.placeAt("box", 2, -104);
+    this.placeAt("car", -2, -118, 4);
   }
 
   private seedDemo() {
@@ -1565,11 +1772,11 @@ export class Sim {
     this.shake = Math.max(this.shake, 0.55);
     this.camPunch = 0.9;
     this.popCallout("스포츠카 변신!", "sport", 1.5);
-    this.fxPush("sport", 1.05, 11, 0);
-    this.confetti(this.x, 1.1, -0.4, 16);
-    this.burst(this.x, 0.9, -0.4, 26, { color: 11, speed: 12, up: 9, life: 0.65, size: 0.4 });
-    this.burst(this.x, 0.9, -0.4, 14, { color: 3, speed: 11, up: 8, life: 0.6, size: 0.34 });
-    this.burst(this.x, 0.9, -0.4, 12, { color: 8, speed: 10, up: 8, life: 0.6, size: 0.38 });
+    this.fxPush("sport", 0.62, 11, 0);
+    this.confetti(this.x, 1.1, -0.4, 7);
+    this.burst(this.x, 0.9, -0.4, 11, { color: 11, speed: 11, up: 8, life: 0.55, size: 0.34 });
+    this.burst(this.x, 0.9, -0.4, 7, { color: 3, speed: 10, up: 7, life: 0.5, size: 0.3 });
+    this.burst(this.x, 0.9, -0.4, 5, { color: 8, speed: 9, up: 7, life: 0.5, size: 0.32 });
     playSportTransform();
     playVoice("turbo");
     this.pushHud(true);
@@ -1579,6 +1786,8 @@ export class Sim {
     this.vy = roll ? 17.5 : 16.2;
     this.grounded = false;
     this.airTime = 0;
+    this.coyote = 0;
+    this.jumpBuffer = 0;
     this.squash = 0.8;
     const pool: StuntKind[] = roll ? ["barrel", "cork", "barrel"] : ["flat", "backflip", "cork", "flat"];
     this.stunt = pool[Math.floor(Math.random() * pool.length)] ?? "flat";
@@ -1637,6 +1846,15 @@ export class Sim {
     this.addCombo(null, 0.9, false);
   }
 
+  /** Test hook: jump straight to an arbitrary combo count (for ×5/×10/×15 voice checks). */
+  debugComboAt(n: number) {
+    if (this.status !== "play") return;
+    const target = Math.max(1, Math.floor(n));
+    this.combo = target - 1;
+    this.feverArm = Math.max(this.feverArm, target + 5);
+    this.addCombo(null, 0.9, false);
+  }
+
   debugFever() {
     if (this.status === "play") this.startFever(9);
   }
@@ -1662,6 +1880,26 @@ export class Sim {
 
   debugShowcase(az: number | null) {
     this.showcaseAz = az;
+  }
+
+  /** Test hook: drop a car directly ahead in the player's lane to force a frontal crash. */
+  debugCrash() {
+    if (this.status !== "play") return;
+    this.placeAt("car", this.lane, -7.5, 0);
+  }
+
+  /** Test hook: trigger a glancing side-swipe (scrape) without a crash. */
+  debugScrape() {
+    if (this.status !== "play") return;
+    const dir = Math.random() < 0.5 ? -1 : 1;
+    this.yawKick = dir * 0.26;
+    this.rollKick = dir * 0.12;
+    this.skidT = Math.max(this.skidT, 0.32);
+    this.skidEmit = 0;
+    this.shake = Math.max(this.shake, 0.5);
+    this.squash = 0.9;
+    this.floater("스침! 끼익!", 0, "gold");
+    playScrape();
   }
 
   private spawnGroup(demo: boolean) {
@@ -1959,6 +2197,35 @@ export class Sim {
     }
   }
 
+  /** Lay a pair of dark tire marks just behind the car (anchored to road distance). */
+  private pushSkidPair() {
+    const yaw = roadYaw(this.distance) + this.steerYaw;
+    for (const side of [-1, 1]) {
+      this.skidMarks.push({
+        s: this.distance - 0.55 + Math.random() * 0.2,
+        xOff: this.x + side * 0.93,
+        yaw,
+        len: 2.4,
+        width: 0.27,
+        life: 2.8,
+        maxLife: 2.8,
+      });
+    }
+    if (this.skidMarks.length > 44) this.skidMarks.splice(0, this.skidMarks.length - 44);
+  }
+
+  private stepSkidMarks(dt: number) {
+    if (this.skidMarks.length === 0) return;
+    let alive = false;
+    for (const m of this.skidMarks) {
+      if (m.life > 0) {
+        m.life -= dt;
+        alive = true;
+      }
+    }
+    if (!alive) this.skidMarks = [];
+  }
+
   private stepFloaters(dt: number) {
     for (const f of this.floaters) f.life -= dt / 0.95;
     if (this.floaters.some((f) => f.life <= 0)) {
@@ -1968,7 +2235,7 @@ export class Sim {
 
   private floater(text: string, x: number, tone: Floater["tone"] = "score") {
     this.floaters.push({ id: this.floaterSeq++, text, life: 1, x, y: 0, tone });
-    if (this.floaters.length > 8) this.floaters.shift();
+    if (this.floaters.length > 5) this.floaters.shift();
   }
 
   private popCallout(text: string, kind: CalloutKind, life = 0.9) {
@@ -1978,16 +2245,17 @@ export class Sim {
     this.calloutLifeMax = life;
     this.calloutSeq += 1;
     this.calloutDirty = true;
-    this.pushHud(true);
   }
 
   /* ------------------------- HUD bridge --------------------------- */
 
   private pushHud(force: boolean, dt = 0) {
     this.hudT += dt;
-    if (!force && !this.calloutDirty && this.hudT < 0.06) return;
+    /* HUD is throttled to ~10Hz; event-driven updates (force) still land immediately */
+    if (!force && !this.calloutDirty && this.hudT < 0.095) return;
     this.hudT = 0;
     this.calloutDirty = false;
+    this.hudPushes += 1;
     const garage = useGarage.getState();
     useHud.getState().set({
       phase: this.status,
@@ -2078,6 +2346,20 @@ export function installControls() {
     getJumpY: () => sim.y,
     getCombo: () => sim.combo,
     getVoiceLog: () => getVoiceLog(),
+    getVoiceLogDetailed: () => getVoiceLogDetailed(),
+    getHudPushes: () => sim.hudPushes,
+    getTurbo: () => sim.turbo,
+    getStun: () => sim.stun,
+    getCrashShake: () => sim.crashShake,
+    getNod: () => sim.nod,
+    getLaneBuffer: () => ({ dir: sim.bufferDir, t: sim.bufferT }),
+    debugCrash: () => sim.debugCrash(),
+    debugScrape: () => sim.debugScrape(),
+    getSkidMarks: () => sim.skidMarks.length,
+    getFlying: () =>
+      sim.actors
+        .filter((a) => a.alive && a.fly > 0)
+        .map((a) => ({ kind: a.kind, z: +a.z.toFixed(2), y: +a.y.toFixed(2), mag: +a.mag.toFixed(2), flySpin: +a.flySpin.toFixed(2) })),
     depleteFuel: () => sim.debugDepleteFuel(),
     checkpoint: () => sim.debugCheckpoint(),
     approachCheckpoint: () => sim.debugApproachCheckpoint(),
@@ -2093,6 +2375,7 @@ export function installControls() {
     getStunt: () => sim.stunt,
     getStuntT: () => sim.stuntT,
     debugCombo: (n: number) => sim.debugCombo(n),
+    debugComboAt: (n: number) => sim.debugComboAt(n),
     debugFever: () => sim.debugFever(),
     debugCannon: () => sim.debugCannon(),
     debugSpawnAhead: (kind?: string) => sim.debugSpawnAhead((kind as ActorKind | undefined) ?? "car"),
@@ -2125,6 +2408,17 @@ declare global {
       getJumpY: () => number;
       getCombo: () => number;
       getVoiceLog: () => string[];
+      getVoiceLogDetailed: () => { kind: string; text: string; at: number }[];
+      getHudPushes: () => number;
+      getTurbo: () => number;
+      getStun: () => number;
+      getCrashShake: () => number;
+      getNod: () => number;
+      getLaneBuffer: () => { dir: number; t: number };
+      debugCrash: () => void;
+      debugScrape: () => void;
+      getSkidMarks: () => number;
+      getFlying: () => { kind: string; z: number; y: number; mag: number; flySpin: number }[];
       depleteFuel: () => void;
       checkpoint: () => void;
       approachCheckpoint: () => void;
@@ -2140,6 +2434,7 @@ declare global {
       getStunt: () => string | null;
       getStuntT: () => number;
       debugCombo: (n: number) => void;
+      debugComboAt: (n: number) => void;
       debugFever: () => void;
       debugCannon: () => void;
       debugSpawnAhead: (kind?: string) => void;
