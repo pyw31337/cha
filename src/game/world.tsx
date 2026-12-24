@@ -192,32 +192,30 @@ function makeRoadTexture() {
         g.fillRect(u - 18, 0, 36, h);
       }
     }
-    // dashed white lane dividers at ±0.5 and ±1.5 lanes (rough wobbly brush edges)
-    const dashH = h * 0.26;
-    const dashGap = h * 0.24;
+    /* v5 center fix: lane dividers are FLAT, thin painted dashes in the asphalt texture only.
+       v4 stacked 7px brush rows with per-row wobble, which read as raised white slats / a
+       "ladder" running down the middle of the road. Keep them 4px crisp, no wobble, no 3D bars. */
+    const dashH = h * 0.24;
+    const dashGap = h * 0.26;
     for (const bx of [-1.5 * 2.45, -0.5 * 2.45, 0.5 * 2.45, 1.5 * 2.45]) {
-      const u = toU(bx);
-      g.fillStyle = "rgba(255,255,255,0.99)";
+      const u = Math.round(toU(bx));
+      g.fillStyle = "rgba(236,242,250,0.72)";
       for (let y = 0; y < h; y += dashH + dashGap) {
-        for (let k = 0; k < dashH; k += 6) {
-          const wob = Math.sin((y + k) * 0.09) * 1.4;
-          g.fillRect(u - 5 + wob, y + k, 10 + (Math.random() - 0.5) * 2, 7);
-        }
+        /* one flat rounded dash per tile — ~0.11 m wide, 2.9 m long */
+        g.fillRect(u - 2, y, 4, dashH);
+        g.fillRect(u - 1, y - 1, 2, dashH + 2);
       }
     }
-    // solid yellow edge lines at ±2.5 lanes
-    g.fillStyle = "#ffd84a";
+    // solid yellow edge lines at ±2.5 lanes (flat paint, 6px)
+    g.fillStyle = "rgba(255,216,74,0.92)";
     for (const bx of [-2.5 * 2.45, 2.5 * 2.45]) {
-      const u = toU(bx);
-      g.fillRect(u - 5, 0, 10, h);
+      const u = Math.round(toU(bx));
+      g.fillRect(u - 3, 0, 6, h);
     }
-    // bold ink gutters along the road shoulders
+    // bold ink gutters along the road shoulders only — no cross-road seams at tile borders
     g.fillStyle = "#0d0e13";
     g.fillRect(0, 0, 7, h);
     g.fillRect(w - 7, 0, 7, h);
-    g.fillRect(0, 0, w, 4);
-    g.fillRect(0, h - 4, w, 4);
-    g.fillRect(0, h / 2 - 2, w, 4);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -283,6 +281,13 @@ function SkyDome({ blend }: { blend: Blend }) {
       uSunDir: { value: new THREE.Vector3(-0.32, 0.14, -1).normalize() },
       uNight: { value: 0 },
       uTime: { value: 0 },
+      /* v5 beyond-max tiers */
+      uOmega: { value: 0 },
+      uInfinity: { value: 0 },
+      uGod: { value: 0 },
+      uMilestone: { value: 0 },
+      uMain: { value: new THREE.Color("#b026ff") },
+      uAlt: { value: new THREE.Color("#ff2bd6") },
     }),
     [],
   );
@@ -308,6 +313,12 @@ function SkyDome({ blend }: { blend: Blend }) {
           uniform vec3 uSunDir;
           uniform float uNight;
           uniform float uTime;
+          uniform float uOmega;
+          uniform float uInfinity;
+          uniform float uGod;
+          uniform float uMilestone;
+          uniform vec3 uMain;
+          uniform vec3 uAlt;
           varying vec3 vDir;
 
           float hash(vec2 p) {
@@ -330,6 +341,43 @@ function SkyDome({ blend }: { blend: Blend }) {
               float star = step(0.9962, s) * smoothstep(0.04, 0.4, d.y) * tw;
               col += vec3(0.92, 0.96, 1.0) * star * uNight * 1.5;
             }
+            /* v5 오메가차: deep purple / electric magenta black-hole vortex sky */
+            if (uOmega > 0.01) {
+              vec3 c = normalize(vec3(0.0, 0.10, -1.0));
+              vec3 rel = d - c;
+              float r = length(rel);
+              float ang = atan(rel.y, rel.x);
+              float swirl = sin(ang * 2.0 + r * 26.0 - uTime * 4.5);
+              float spiral = sin(ang * 3.0 - r * 40.0 + uTime * 2.0) * 0.5 + 0.5;
+              float ring = smoothstep(0.24, 0.02, abs(r - 0.30)) * (0.65 + 0.35 * swirl);
+              float halo = smoothstep(0.72, 0.12, r) * 0.42;
+              vec3 vortex = mix(uMain, uAlt, 0.5 + 0.5 * swirl);
+              col += vortex * (ring * 0.95 + halo * 0.55) * uOmega;
+              col += uAlt * pow(spiral, 5.0) * halo * 0.55 * uOmega;
+              col = mix(col, vec3(0.015, 0.0, 0.05), smoothstep(0.11, 0.0, r) * uOmega * 0.92);
+            }
+            /* v5 인피니티차: gold / white flash overdrive with spinning speed streaks */
+            if (uInfinity > 0.01) {
+              float band = smoothstep(0.4, 0.0, abs(d.y - 0.05));
+              float streak = sin(d.x * 44.0 + d.y * 9.0 + uTime * 13.0) * 0.5 + 0.5;
+              float sweep = sin(d.x * 9.0 - uTime * 3.6) * 0.5 + 0.5;
+              col = mix(col, vec3(0.8, 0.52, 0.1), uInfinity * 0.32 * (0.45 + 0.55 * band));
+              col += vec3(1.0, 0.84, 0.42) * pow(streak, 5.0) * band * uInfinity * 0.36;
+              col += vec3(1.0, 0.95, 0.8) * smoothstep(0.78, 1.0, sweep) * uInfinity * 0.26;
+              col += vec3(1.0, 0.98, 0.9) * uMilestone * 0.16 * uInfinity;
+            }
+            /* v5 갓차: aurora prism neon cycle (crimson → cyan → gold → purple) */
+            if (uGod > 0.01) {
+              float w1 = sin(d.x * 5.0 + uTime * 1.9 + sin(d.y * 11.0 + uTime * 1.3) * 1.6);
+              float w2 = sin(d.x * 9.0 - uTime * 1.4 + 1.7 + d.y * 6.0);
+              float aur = smoothstep(0.12, 0.92, w1) * smoothstep(-0.04, 0.5, d.y);
+              float aur2 = smoothstep(0.3, 0.98, w2) * smoothstep(0.05, 0.7, d.y);
+              vec3 acol = mix(uMain, uAlt, 0.5 + 0.5 * sin(uTime * 2.4 + d.x * 4.5));
+              col += acol * aur * uGod * 0.45;
+              col += mix(uAlt, vec3(1.0, 1.0, 1.0), 0.3) * aur2 * uGod * 0.22;
+              col = mix(col, uMain * 0.45, uGod * 0.12);
+              col += uMain * uMilestone * 0.14 * uGod;
+            }
             gl_FragColor = vec4(col, 1.0);
           }
         `,
@@ -347,6 +395,12 @@ function SkyDome({ blend }: { blend: Blend }) {
     uniforms.uHorizon.value.copy(blend.skyHorizon).lerp(tmpColor.set(pal.main), z * 0.24).lerp(ZERO_DARK, z * 0.8);
     uniforms.uSun.value.copy(blend.sun).multiplyScalar(1 - z * 0.8);
     uniforms.uNight.value = Math.max(blend.night, z);
+    uniforms.uOmega.value = Math.max(0, Math.min(1, sim.omegaMix));
+    uniforms.uInfinity.value = Math.max(0, Math.min(1, sim.infinityMix));
+    uniforms.uGod.value = Math.max(0, Math.min(1, sim.godMix));
+    uniforms.uMilestone.value = Math.max(0, Math.min(1, sim.milestonePulse));
+    uniforms.uMain.value.set(pal.main);
+    uniforms.uAlt.value.set(pal.alt);
   });
   return (
     <mesh ref={mesh} material={material} renderOrder={-10} frustumCulled={false}>
@@ -587,6 +641,13 @@ function Sea({ blend }: { blend: Blend }) {
     uniforms.uFogFar.value = blend.fogFar;
     uniforms.uSun.value.copy(blend.sunGlow).multiplyScalar(1 - z * 0.85);
     uniforms.uNight.value = Math.max(blend.night, z);
+    const pal = stagePalette(sim.stage);
+    const tierMix = Math.max(sim.omegaMix, sim.infinityMix, sim.godMix);
+    if (tierMix > 0.002) {
+      uniforms.uShallow.value.lerp(tmpColor.set(pal.main), Math.min(1, tierMix) * 0.3);
+      uniforms.uFoam.value.lerp(tmpColor.set(pal.alt), Math.min(1, tierMix) * 0.45);
+      uniforms.uDeep.value.lerp(tmpColor.set(pal.main).multiplyScalar(0.25), Math.min(1, tierMix) * 0.4);
+    }
   });
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[320, -0.08, -360]} material={material} frustumCulled={false}>
@@ -742,8 +803,11 @@ function ZeroZoneRails() {
     pos.needsUpdate = true;
     const pal = stagePalette(sim.stage);
     material.color.set(pal.main);
-    const pulse = 0.85 + 0.15 * Math.sin(performance.now() / 90);
-    material.opacity = Math.min(1, Math.max(0, sim.darkMix * 0.22 + sim.zeroMix * 0.78) * pulse);
+    const pulseSpeed = 90 + sim.infinityMix * 70 + sim.godMix * 50;
+    const pulse = 0.82 + 0.18 * Math.sin(performance.now() / pulseSpeed);
+    const base = sim.darkMix * 0.22 + sim.zeroMix * 0.78;
+    const beyondBoost = Math.min(1, sim.omegaMix * 0.12 + sim.infinityMix * 0.18 + sim.godMix * 0.2);
+    material.opacity = Math.min(1, Math.max(0, base * pulse + beyondBoost * pulse));
   });
   return <mesh geometry={geometry} material={material} frustumCulled={false} renderOrder={3} />;
 }
@@ -970,8 +1034,8 @@ function GuardRails() {
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         pm.setMatrixAt(idx, dummy.matrix);
-        const sm = sim.distance - (s + spacing / 2);
-        const zm = sim.distance - (s + spacing / 2);
+        const sm = s + spacing / 2;
+        const zm = sim.distance - sm;
         const cxm = roadOffset(sm) + sign * (ROAD_HALF + 0.62);
         dummy.position.set(cxm, roadLift(sm) - 0.06 + 0.62, zm);
         dummy.rotation.set(0, roadYaw(sm), 0);
@@ -1367,6 +1431,34 @@ export function World() {
       blend.fog.lerp(ZERO_DARK, z * 0.86);
       blend.fogNear = THREE.MathUtils.lerp(blend.fogNear, 12, z);
       blend.fogFar = THREE.MathUtils.lerp(blend.fogFar, 168, z);
+    }
+    /* v5 beyond-max escalation: omega purple/magenta black-hole sky → infinity gold/white flash → god aurora prism */
+    const om = Math.max(0, Math.min(1, sim.omegaMix));
+    const inf = Math.max(0, Math.min(1, sim.infinityMix));
+    const gd = Math.max(0, Math.min(1, sim.godMix));
+    const pal = stagePalette(sim.stage);
+    if (om > 0.002) {
+      blend.skyTop.lerp(tmpColor.set("#14002f"), om * 0.95);
+      blend.skyMid.lerp(tmpColor.set("#4e12c2"), om * 0.9);
+      blend.skyHorizon.lerp(tmpColor.set("#ff2bd6"), om * 0.8);
+      blend.fog.lerp(tmpColor.set("#17042f"), om * 0.88);
+      blend.hemiGround.lerp(tmpColor.set("#2c0a55"), om * 0.6);
+      blend.cloudOpacity *= 1 - om * 0.7;
+    }
+    if (inf > 0.002) {
+      blend.skyTop.lerp(tmpColor.set("#2b1c00"), inf * 0.85);
+      blend.skyMid.lerp(tmpColor.set("#9a6218"), inf * 0.7);
+      blend.skyHorizon.lerp(tmpColor.set("#ffe9a0"), inf * 0.65);
+      blend.fog.lerp(tmpColor.set("#2b1d05"), inf * 0.82);
+      blend.hemiGround.lerp(tmpColor.set("#6a4810"), inf * 0.5);
+      blend.cloudOpacity *= 1 - inf * 0.5;
+    }
+    if (gd > 0.002) {
+      blend.skyTop.lerp(tmpColor.set(pal.main).multiplyScalar(0.55), gd * 0.6);
+      blend.skyMid.lerp(tmpColor.set(pal.alt).multiplyScalar(0.5), gd * 0.6);
+      blend.skyHorizon.lerp(tmpColor.set(pal.alt).multiplyScalar(0.8), gd * 0.4);
+      blend.fog.lerp(tmpColor.set(pal.main).multiplyScalar(0.35), gd * 0.4);
+      blend.cloudOpacity *= 1 - gd * 0.4;
     }
   });
   return (

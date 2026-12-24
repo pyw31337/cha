@@ -28,6 +28,9 @@ import {
   playTurbo,
   playVoice,
   playComboGrade,
+  playMilestone,
+  playComboBreak,
+  setBgmIntensity,
   getVoiceLog,
   getVoiceLogDetailed,
   getComboVoiceLog,
@@ -40,7 +43,7 @@ import {
 } from "@/game/audio";
 import { MAX_TURBO, useHud, type CalloutKind, type Floater } from "@/game/store";
 import { useGarage, type RunResult } from "@/game/vehicles";
-import { difficultyById, type Difficulty } from "@/game/difficulty";
+import { COMBO_TUNING, comboBracket, comboTimerFor, isMilestoneCombo, stageForCombo, difficultyById, type Difficulty } from "@/game/difficulty";
 import { getSettings } from "@/game/settings";
 
 /* ------------------------------------------------------------------ */
@@ -53,9 +56,9 @@ export const ROAD_HALF = LANE_W * 2.5 + 1.25;
 export const KM = 320;
 export const THEME_COUNT = 3;
 export const CHECKPOINT_GAP = 420;
-export const TANK_TIME = 8.5;
+export const TANK_TIME = 5.0;
 export const CANNON_COOLDOWN = 0.35;
-export const SPORT_TIME = 7;
+export const SPORT_TIME = 3.5;
 export type StuntKind = "barrel" | "flat" | "cork" | "backflip";
 export const STUNT_NAMES: Record<StuntKind, string> = {
   barrel: "BARREL ROLL!",
@@ -152,7 +155,9 @@ export type FxKind =
   | "explode"
   | "tank"
   | "stunt"
-  | "sport";
+  | "sport"
+  | "milestone"
+  | "break";
 
 export type FxEvent = {
   id: number;
@@ -192,6 +197,24 @@ export type Spark = {
 
 /* v4: 7 combo grades — 차차차! → 기똥차! → 기가차! → 슈퍼차! → 메가차! → 울트라차! → 하이퍼차! */
 export const COMBO_NAMES = ["", "차차차!", "기똥차!", "기가차!", "슈퍼차!", "메가차!", "울트라차!", "하이퍼차!"] as const;
+
+/** v5: endless grades — 8~9 오메가차!, 10~14 인피니티차!, 15+ 갓차! */
+export function comboNameFor(combo: number): string {
+  if (combo <= 0) return "";
+  if (combo <= 7) return COMBO_NAMES[combo] ?? "하이퍼차!";
+  if (combo <= 9) return "오메가차!";
+  if (combo <= 14) return "인피니티차!";
+  return "갓차!";
+}
+
+/** Voice/log grade for a beyond-max milestone combo. */
+export function beyondVoiceGrade(combo: number): number {
+  if (combo <= 9) return 8;
+  if (combo === 12) return 12;
+  if (combo <= 14) return 10;
+  if (combo === 15) return 15;
+  return combo; // 20, 25, 30… → beyondGradeSpec caps rate at 1.35
+}
 
 const COMBO_VOICE: VoiceKind[] = ["combo1", "combo1", "combo2", "combo3", "combo4", "combo5", "combo6", "combo7"];
 
@@ -258,6 +281,15 @@ export class Sim {
   darkMix = 0;
   /** Smoothed 0..1 "zero zone" (combo 5→6): world fades, road & cars glow. */
   zeroMix = 0;
+  /** v5 beyond-max tiers: 0..1 smoothed after ×8 (omega), ×10 (infinity), ×15 (god). */
+  omegaMix = 0;
+  infinityMix = 0;
+  godMix = 0;
+  /** 1 → 0 pulse on every beyond-max milestone (×8, ×10, ×12, ×15, ×20…). */
+  milestonePulse = 0;
+  milestoneSeq = 0;
+  /** True when the final fuel drain came from a crash impact (simulation metric). */
+  deathByCrash = false;
   /** Highest combo grade shout already played in this run (resets when combo breaks). */
   private announcedGrade = 0;
   /** Difficulty score multiplier for the current run. */
@@ -289,6 +321,15 @@ export class Sim {
   cannonCool = 0;
   cannonFlash = 0;
   nextTankAt = 150;
+  /** v5 hard balance: seconds left before another tank pickup may spawn (set to 45s on tank end). */
+  tankCooldown = 0;
+  sportCooldown = 0;
+  tankUses = 0;
+  sportUses = 0;
+  fuelCans = 0;
+  /** v5 telemetry: total fuel burned / restored this run. */
+  fuelBurned = 0;
+  fuelGained = 0;
   shells: Shell[] = [];
 
   /* sports-car transformation */
@@ -452,6 +493,13 @@ export class Sim {
     this.stage = 0;
     this.darkMix = 0;
     this.zeroMix = 0;
+    this.omegaMix = 0;
+    this.infinityMix = 0;
+    this.godMix = 0;
+    this.milestonePulse = 0;
+    this.milestoneSeq = 0;
+    this.deathByCrash = false;
+    this.feverArm = COMBO_TUNING.feverArm;
     this.announcedGrade = 0;
     this.rush = 0;
     this.slip = false;
@@ -480,12 +528,19 @@ export class Sim {
     this.camPunch = 0;
     this.showcaseAz = null;
     this.tank = 0;
-    this.tankMax = TANK_TIME;
+    this.tankMax = COMBO_TUNING.tankTime;
     this.tankRecoil = 0;
     this.cannonCool = 0;
     this.cannonFlash = 0;
+    this.tankCooldown = 0;
+    this.tankUses = 0;
+    this.fuelCans = 0;
+    this.fuelBurned = 0;
+    this.fuelGained = 0;
     this.sport = 0;
-    this.sportMax = SPORT_TIME;
+    this.sportMax = COMBO_TUNING.sportTime;
+    this.sportCooldown = 0;
+    this.sportUses = 0;
     this.stunt = null;
     this.stuntT = 0;
     this.stuntDur = 1;
@@ -584,8 +639,8 @@ export class Sim {
     this.nextCp = CHECKPOINT_GAP;
     this.nextSpawn = 42;
     /* 0~30s rhythm: first ramp & first transform arrive early, then steady traffic */
-    this.nextTankAt = (150 + Math.random() * 50) * d.powerupGap;
-    this.nextSportAt = (135 + Math.random() * 35) * d.powerupGap;
+    this.nextTankAt = (150 + Math.random() * 50) * d.powerupGap * COMBO_TUNING.tankGapMult;
+    this.nextSportAt = (135 + Math.random() * 35) * d.powerupGap * COMBO_TUNING.sportGapMult;
     this.nextRampAt = (92 + Math.random() * 22) * d.powerupGap;
     this.shells = [];
     this.fx = [];
@@ -702,15 +757,24 @@ export class Sim {
     this.cannonFlash = Math.max(0, this.cannonFlash - dt * 7);
     this.feverMix += ((this.fever ? 1 : 0) - this.feverMix) * (1 - Math.exp(-6 * dt));
     if (this.status === "play") {
-      /* stage smoothing: surroundings darken from combo 3 and enter the zero zone at 5→6 */
+      /* stage smoothing: surroundings darken from combo 3 and enter the zero zone at 5→6; v5 tiers beyond ×7 */
       const darkTarget = clampValue((this.combo - 2) / 4, 0, 1);
       const zeroTarget = clampValue((this.combo - 4) / 2, 0, 1);
-      this.darkMix += (darkTarget - this.darkMix) * (1 - Math.exp(-2.4 * dt));
-      this.zeroMix += (zeroTarget - this.zeroMix) * (1 - Math.exp(-2.4 * dt));
-      this.stage = Math.min(7, this.combo);
+      const kMix = 1 - Math.exp(-2.4 * dt);
+      this.darkMix += (darkTarget - this.darkMix) * kMix;
+      this.zeroMix += (zeroTarget - this.zeroMix) * kMix;
+      const kTier = 1 - Math.exp(-2.8 * dt);
+      this.omegaMix += ((this.combo >= 8 ? 1 : 0) - this.omegaMix) * kTier;
+      this.infinityMix += ((this.combo >= 10 ? 1 : 0) - this.infinityMix) * kTier;
+      this.godMix += ((this.combo >= 15 ? 1 : 0) - this.godMix) * kTier;
+      this.milestonePulse = Math.max(0, this.milestonePulse - dt * 1.5);
+      this.stage = stageForCombo(this.combo);
     } else {
       this.darkMix += (0 - this.darkMix) * (1 - Math.exp(-3 * dt));
       this.zeroMix += (0 - this.zeroMix) * (1 - Math.exp(-3 * dt));
+      this.omegaMix += (0 - this.omegaMix) * (1 - Math.exp(-3 * dt));
+      this.infinityMix += (0 - this.infinityMix) * (1 - Math.exp(-3 * dt));
+      this.godMix += (0 - this.godMix) * (1 - Math.exp(-3 * dt));
       this.stage = 0;
     }
     this.squash += (1 - this.squash) * (1 - Math.exp(-10 * dt));
@@ -783,6 +847,8 @@ export class Sim {
     }
     if (this.cannonCool > 0) this.cannonCool -= dt;
     if (this.stun > 0) this.stun -= dt;
+    if (this.tankCooldown > 0) this.tankCooldown = Math.max(0, this.tankCooldown - dt);
+    if (this.sportCooldown > 0) this.sportCooldown = Math.max(0, this.sportCooldown - dt);
     this.comboIdle += dt;
 
     /* lane-change pre-input buffer (applied the moment steering is free) */
@@ -854,6 +920,8 @@ export class Sim {
       if (this.tank <= 0) {
         this.tank = 0;
         this.tankRecoil = 0;
+        /* v5 hard balance: ≥45s hard cooldown after the tank ends */
+        this.tankCooldown = COMBO_TUNING.tankCooldownSec;
         this.shake = Math.max(this.shake, 0.35);
         this.flash = Math.max(this.flash, 0.4);
         this.popCallout("원래 차로 복귀!", "info", 0.9);
@@ -868,6 +936,7 @@ export class Sim {
       this.sport -= dt;
       if (this.sport <= 0) {
         this.sport = 0;
+        this.sportCooldown = COMBO_TUNING.sportCooldownSec;
         this.shake = Math.max(this.shake, 0.3);
         this.flash = Math.max(this.flash, 0.35);
         this.popCallout("원래 차로 복귀!", "info", 0.85);
@@ -967,9 +1036,11 @@ export class Sim {
     if (this.rush > 0) this.rush = Math.max(0, this.rush - dt);
     setEngine(this.speed, true, this.boost > 0 || this.rush > 0 || this.slip || this.tank > 0 || this.sport > 0);
 
-    /* fuel */
+    /* fuel — v5: burn rises with speed; checkpoint/can refuels are small so fuel stays a real constraint */
     const burn = this.boost > 0 ? 1.55 : this.fever || this.tank > 0 || this.sport > 0 ? 0.62 : this.slip ? 0.78 : 1;
-    this.fuel -= dt * (1.15 + this.speed * 0.026) * burn * this.diff().fuelBurn;
+    const fuelBurnAmt = dt * (COMBO_TUNING.burnBase + this.speed * COMBO_TUNING.burnSpeed) * burn * this.diff().fuelBurn;
+    this.fuelBurned += Math.min(this.fuel, fuelBurnAmt);
+    this.fuel -= fuelBurnAmt;
     if (this.fuel <= 0) {
       this.fuel = 0;
       this.gameOver();
@@ -990,12 +1061,21 @@ export class Sim {
       const d = this.diff();
       if (this.distance >= this.nextCp) this.checkpoint();
       if (this.distance >= this.nextTankAt) {
-        this.spawnTankPickup();
-        this.nextTankAt = this.distance + (260 + Math.random() * 120) * d.powerupGap;
+        if (this.tankCooldown <= 0 && this.tank <= 0 && this.sport <= 0) {
+          this.spawnTankPickup();
+          this.nextTankAt = this.distance + (260 + Math.random() * 120) * d.powerupGap * COMBO_TUNING.tankGapMult;
+        } else {
+          /* still on hard cooldown — retry shortly */
+          this.nextTankAt = this.distance + 60;
+        }
       }
       if (this.distance >= this.nextSportAt) {
-        this.spawnSportPickup();
-        this.nextSportAt = this.distance + (300 + Math.random() * 120) * d.powerupGap;
+        if (this.sportCooldown <= 0 && this.tank <= 0 && this.sport <= 0) {
+          this.spawnSportPickup();
+          this.nextSportAt = this.distance + (300 + Math.random() * 120) * d.powerupGap * COMBO_TUNING.sportGapMult;
+        } else {
+          this.nextSportAt = this.distance + 60;
+        }
       }
       if (this.distance >= this.nextRampAt) {
         this.spawnRamp();
@@ -1027,7 +1107,7 @@ export class Sim {
     this.burst(this.x + 0.7, 0.5, 1.9, 5, { color: 1, speed: 7, up: 5, life: 0.35, size: 0.3 });
     this.burst(this.x, 0.6, 1.6, 4, { color: 8, speed: 6, up: 5, life: 0.35, size: 0.26 });
     this.fxPush("turbo", 0.45, 1, 0);
-    if (this.combo >= 4 && !this.fever) {
+    if (this.combo >= 4 && !this.fever && (!COMBO_TUNING.feverOnePerStreak || this.combo >= this.feverArm)) {
       this.startFever(4.5);
     } else {
       this.popCallout("터보!", "turbo", 1.05);
@@ -1037,8 +1117,10 @@ export class Sim {
 
   private startFever(dur = 6) {
     if (this.status !== "play") return;
+    /* v5: fever duration is hard-capped and never extends past the cap (no infinite fever) */
+    const cap = Math.min(COMBO_TUNING.feverMaxDur, Math.max(1, dur));
     if (!this.fever) {
-      this.feverMax = dur;
+      this.feverMax = cap;
       this.popCallout("피버 타임!", "fever", 1.5);
       this.flash = Math.max(this.flash, 0.65);
       this.shake = Math.max(this.shake, 0.5);
@@ -1052,7 +1134,7 @@ export class Sim {
       playVoice("turbo");
     }
     this.fever = true;
-    this.feverT = Math.max(this.feverT, dur);
+    this.feverT = Math.min(cap, Math.max(this.feverT, cap));
     this.feverGauge = 100;
     setFever(true);
     this.pushHud(true);
@@ -1062,7 +1144,8 @@ export class Sim {
     this.fever = false;
     this.feverT = 0;
     this.feverGauge = 0;
-    this.feverArm = this.combo + 2;
+    /* v5: one fever per combo streak — feverArm is exhausted until the streak breaks or crashes */
+    this.feverArm = COMBO_TUNING.feverOnePerStreak ? 1e9 : this.combo + 2;
     this.feverMix = 0;
     setFever(false);
     playFeverEnd();
@@ -1071,8 +1154,9 @@ export class Sim {
   }
 
   private activateTank() {
-    this.tank = TANK_TIME;
-    this.tankMax = TANK_TIME;
+    this.tank = COMBO_TUNING.tankTime;
+    this.tankMax = COMBO_TUNING.tankTime;
+    this.tankUses += 1;
     this.tankRecoil = 0;
     this.cannonCool = 0;
     this.sport = 0;
@@ -1263,7 +1347,10 @@ export class Sim {
   }
 
   private updateActors(stepDist: number, dt: number) {
-    const trafficRel = this.status === "play" ? this.diff().trafficRel : 1;
+    /* v5: longer combos squeeze the traffic closure — a little speed pressure on top of the difficulty */
+    const comboPressure = Math.min(1, Math.max(0, (this.combo - 2) / 6));
+    const trafficRel =
+      this.status === "play" ? Math.max(0.5, this.diff().trafficRel - comboPressure * COMBO_TUNING.speedPressureMax) : 1;
     for (const a of this.actors) {
       if (!a.alive) continue;
       if (a.fly > 0) {
@@ -1375,9 +1462,13 @@ export class Sim {
       if (a.z < -1.3 || a.z > 1.5) return;
       if (dx > LANE_W * 0.72 || this.y > 1.5) return;
       a.alive = false;
-      this.fuel = Math.min(100, this.fuel + 30);
+      const fuelGain = COMBO_TUNING.fuelCanAmount;
+      const beforeFuel = this.fuel;
+      this.fuel = Math.min(100, this.fuel + fuelGain);
+      this.fuelGained += this.fuel - beforeFuel;
+      this.fuelCans += 1;
       this.points += 40;
-      this.floater("연료 +30", (a.lane / 2) * 0.5, "fuel");
+      this.floater(`연료 +${fuelGain}`, (a.lane / 2) * 0.5, "fuel");
       this.burst(ax, 0.8, a.z, 12, { color: 6, speed: 6, up: 5, life: 0.4, size: 0.3 });
       playFuel();
       return;
@@ -1514,18 +1605,21 @@ export class Sim {
     this.wreck = 0.5;
     this.crashShake = 0.5;
     this.nod = 1;
+    const hadCombo = this.combo;
     this.combo = 0;
     this.comboLeft = 0;
     this.announcedGrade = 0;
+    this.milestonePulse = 0;
     this.fever = false;
     this.feverT = 0;
     this.feverGauge = 0;
-    this.feverArm = 4;
+    this.feverArm = COMBO_TUNING.feverArm;
     this.feverMix = 0;
     this.comboIdle = 0;
     setFever(false);
     setHeat(0);
-    const hit = (kind === "truck" ? 24 : kind === "barrier" ? 10 : kind === "police" || kind === "ambulance" ? 17 : 15) * this.diff().crashFuel;
+    setBgmIntensity(0);
+    const hit = (kind === "truck" ? 24 : kind === "barrier" ? 10 : kind === "police" || kind === "ambulance" ? 17 : 15) * this.diff().crashFuel * COMBO_TUNING.crashFuelScale;
     this.fuel = Math.max(0, this.fuel - hit);
     this.hitstop = Math.max(this.hitstop, heavy ? 0.068 : 0.058);
     /* speed drops instantly to 15~18% of current speed */
@@ -1537,7 +1631,14 @@ export class Sim {
     this.squash = 0.8;
     this.camPunch = 1;
     this.flare = Math.max(this.flare, 0.6);
-    this.popCallout("쿵!", "crash", 0.95);
+    /* v5: a crash always resets the combo immediately — show + play COMBO BREAK! */
+    if (hadCombo > 0) {
+      this.popCallout("COMBO BREAK!", "break", 1.05);
+      this.fxPush("break", 0.6, 9, a.lane - this.lane);
+      playComboBreak();
+    } else {
+      this.popCallout("쿵!", "crash", 0.95);
+    }
     this.burst(this.x, 0.8, -0.4, 13, { color: 1, speed: 11, up: 9, life: 0.55, size: 0.36 });
     this.burst(this.x, 0.8, -0.4, 9, { color: 8, speed: 9, up: 7, life: 0.55, size: 0.32 });
     this.burst(ax, 0.9, a.z, 8, { color: 2, speed: 9, up: 8, life: 0.45, size: 0.3 });
@@ -1545,7 +1646,10 @@ export class Sim {
     this.fxPush("crash", heavy ? 0.72 : 0.58, 1, a.lane - this.lane);
     playCrash();
     playThud();
-    if (this.fuel <= 0) this.gameOver();
+    if (this.fuel <= 0) {
+      this.deathByCrash = true;
+      this.gameOver();
+    }
   }
 
   private smashActor(a: Actor, pts: number, source: "land" | "boost" | "jump" | "tank") {
@@ -1569,7 +1673,7 @@ export class Sim {
     }
     this.smash += 1;
     this.passes += 1;
-    const mult = this.fever ? 2.5 : 1;
+    const mult = this.fever ? COMBO_TUNING.feverScoreMult : 1;
     const gain = Math.round(pts * mult);
     this.points += gain;
     this.floater(`+${gain}`, (a.lane / 2) * 0.55, "score");
@@ -1592,8 +1696,14 @@ export class Sim {
     this.comboLeft = 0;
     this.announcedGrade = 0;
     this.comboIdle = 0;
+    this.milestonePulse = 0;
+    this.feverArm = COMBO_TUNING.feverArm;
     setHeat(0);
+    setBgmIntensity(0);
+    this.popCallout("COMBO BREAK!", "break", 0.85);
     this.floater("콤보 끊김", 0, "air");
+    this.fxPush("break", 0.3, 2, 0);
+    playComboBreak();
   }
 
   private addCombo(
@@ -1603,18 +1713,38 @@ export class Sim {
     customCallout?: string,
     source: "graze" | "smash" | "tank" | "cannon" | "land" | "boost" | "jump" = "graze",
   ) {
+    /* v5: only near-miss grazes grow the streak. Smash / tank / cannon / domino / boost /
+       jump rewards give their callout + a small fever nudge but never extend the combo —
+       this was the "invincible phase" that made 7-combo trivial. */
+    const buildsStreak = source === "graze" || COMBO_TUNING.smashBuildsCombo;
+    if (!buildsStreak) {
+      this.popCallout(customCallout ?? (source === "boost" ? "터보 돌파!" : source === "tank" ? "탱크 돌파!" : "스매시!"), "smash", 0.85);
+      this.flare = Math.min(0.95, this.flare + 0.12);
+      if (!this.fever) {
+        this.feverGauge = Math.min(100, this.feverGauge + 4);
+        if (this.feverGauge >= 100) this.startFever();
+      }
+      return;
+    }
+
     this.combo += 1;
     this.comboBest = Math.max(this.comboBest, this.combo);
-    /* combo window: shorter on higher difficulty (was a fixed 3.0s that never expired) */
-    this.comboTimerMax = this.diff().comboTime;
+    /* v5 stage-based combo window decay: 1~2 base → 3~4 ×0.82 → 5~6 ×0.68 → 7+ ×0.58, floor 0.95s */
+    this.comboTimerMax = comboTimerFor(this.combo, this.diff().comboTime);
     this.comboLeft = this.comboTimerMax;
     this.comboPulse = 1;
     this.comboIdle = 0;
     const level = Math.min(7, this.combo);
-    /* v4: every new combo grade (1→7) triggers its own escalating shout */
-    if (level > this.announcedGrade) {
-      this.announcedGrade = level;
-      playComboGrade(level, this.combo);
+    const milestone = this.combo > 7 && isMilestoneCombo(this.combo);
+    /* v4: every new combo grade (1→7) triggers its own escalating shout; v5 milestones ×8/×10/×12/×15/×20… add beyond-max shouts */
+    if (this.combo <= 7) {
+      if (level > this.announcedGrade) {
+        this.announcedGrade = level;
+        playComboGrade(level, this.combo);
+      }
+    } else if (milestone) {
+      this.announcedGrade = this.combo;
+      playComboGrade(beyondVoiceGrade(this.combo), this.combo);
     }
     const kind = a?.kind;
     const base = fromSmash
@@ -1624,14 +1754,17 @@ export class Sim {
         : kind === "sport" || kind === "police" || kind === "ambulance"
           ? 180
           : 140;
-    const mult = this.fever ? 2.5 : 1;
-    const pts = Math.round((base + tightness * 120) * (1 + (this.combo - 1) * 0.5) * mult);
+    const multBase = this.fever ? COMBO_TUNING.feverScoreMult : 1;
+    const comboMult = Math.min(COMBO_TUNING.scoreComboCap, 1 + (this.combo - 1) * 0.5);
+    /* v5 hard cap: combo × fever multiplier never exceeds scoreFeverCap (×10) */
+    const mult = Math.min(COMBO_TUNING.scoreFeverCap, comboMult * multBase);
+    const pts = Math.round((base + tightness * 120) * mult);
     this.points += pts;
     const ax = a ? a.lane * LANE_W + a.mag : this.x;
     const zSrc = a ? Math.min(a.z, 0) : 0;
     this.floater(`+${pts}`, a ? (a.lane / 2) * 0.55 : 0, "score");
-    const name = COMBO_NAMES[level] ?? "전설차!";
-    this.popCallout(customCallout ?? name, "combo", level >= 5 ? 1.2 : 0.95);
+    const name = comboNameFor(this.combo);
+    this.popCallout(customCallout ?? name, "combo", this.combo >= 5 ? 1.2 : 0.95);
     this.flare = Math.min(0.95, 0.3 + this.combo * 0.1);
     this.shake = Math.min(0.55, this.shake + 0.08);
     const side = a ? a.lane - this.lane : 0;
@@ -1666,9 +1799,28 @@ export class Sim {
       playNearMiss(level, side);
     }
 
-    /* fever gauge + auto fever at combo 4+ or full gauge */
+    /* v5 beyond-max milestones (×8 오메가차, ×10 인피니티차, ×12, ×15 갓차, ×20, ×25, ×30…):
+       siren/impact SFX + multiplier flash + colour shift + short voice (rate 1.25→1.35 cap) */
+    if (milestone) {
+      this.milestonePulse = 1;
+      this.milestoneSeq += 1;
+      this.flash = Math.max(this.flash, 0.78);
+      this.shake = Math.max(this.shake, 0.55);
+      this.camPunch = Math.min(1.25, this.camPunch + 1);
+      this.hitstop = Math.max(this.hitstop, 0.035);
+      this.flame(this.x, zSrc);
+      this.burst(ax, 0.8, zSrc, 16, { color: 7, speed: 14, up: 11, life: 0.6, size: 0.4 });
+      this.burst(ax, 0.8, zSrc, 12, { color: 10, speed: 13, up: 10, life: 0.55, size: 0.36 });
+      this.burst(ax, 0.8, zSrc, 8, { color: 0, speed: 12, up: 9, life: 0.5, size: 0.34 });
+      this.confetti(ax, 1, zSrc, 6);
+      this.fxPush("milestone", 1, 7, side);
+      this.popCallout(`${name} ×${this.combo}`, "milestone", 1.5);
+      playMilestone(this.combo);
+    }
+
+    /* fever gauge + auto fever at feverArm (v5: ×7 하이퍼차) or full gauge */
     if (!this.fever) {
-      this.feverGauge = Math.min(100, this.feverGauge + 14 + tightness * 14);
+      this.feverGauge = Math.min(100, this.feverGauge + COMBO_TUNING.feverGainBase + tightness * COMBO_TUNING.feverGainTight);
       if (this.combo >= this.feverArm || this.feverGauge >= 100) this.startFever();
     }
 
@@ -1680,6 +1832,7 @@ export class Sim {
       playVoice(COMBO_VOICE[slot] ?? "combo7");
     }
     setHeat(this.combo);
+    setBgmIntensity(this.combo);
     void source;
   }
 
@@ -1687,10 +1840,13 @@ export class Sim {
   private considerGraze(a: Actor) {
     if (a.scored || !a.alive || a.fly > 0) return;
     if (!isVehicleKind(a.kind)) return;
+    /* v5: no combo growth during invincible phases (tank / sport / turbo boost / aerial stunt) */
+    if (COMBO_TUNING.invincibleNoCombo && (this.tank > 0 || this.sport > 0 || this.boost > 0 || Boolean(this.stunt))) return;
     const gap = a.minGap;
     const hit = LANE_W * (a.kind === "truck" ? 0.62 : 0.48);
-    /* near-miss window shrinks with difficulty */
-    const close = hit + LANE_W * 0.95 * this.diff().grazeWidth;
+    /* near-miss window shrinks with difficulty AND tightens as the combo grows */
+    const comboScale = COMBO_TUNING.grazeComboScale[comboBracket(this.combo)];
+    const close = hit + LANE_W * COMBO_TUNING.grazeFactor * this.diff().grazeWidth * comboScale;
     if (gap <= hit || gap > close) return;
     a.scored = true;
     const tightness = clampValue(1 - (gap - hit) / (close - hit), 0, 1);
@@ -1736,7 +1892,9 @@ export class Sim {
     this.nextCp += CHECKPOINT_GAP;
     this.theme = (this.theme + 1) % THEME_COUNT;
     this.themeFlip = 1;
-    this.fuel = Math.min(100, this.fuel + 28);
+    const beforeFuel = this.fuel;
+    this.fuel = Math.min(100, this.fuel + COMBO_TUNING.checkpointFuel);
+    this.fuelGained += this.fuel - beforeFuel;
     this.turbo = Math.min(MAX_TURBO, this.turbo + 1);
     this.points += 800;
     this.flash = Math.max(this.flash, 0.6);
@@ -1936,8 +2094,9 @@ export class Sim {
   }
 
   private activateSport() {
-    this.sport = SPORT_TIME;
-    this.sportMax = SPORT_TIME;
+    this.sport = COMBO_TUNING.sportTime;
+    this.sportMax = COMBO_TUNING.sportTime;
+    this.sportUses += 1;
     this.tank = 0;
     this.tankRecoil = 0;
     this.flash = Math.max(this.flash, 0.65);
@@ -2012,7 +2171,7 @@ export class Sim {
 
   debugCombo(n: number) {
     if (this.status !== "play") return;
-    const target = Math.max(1, Math.min(7, Math.floor(n)));
+    const target = Math.max(1, Math.floor(n));
     this.combo = Math.max(0, target - 1);
     this.feverArm = Math.max(this.feverArm, target + 2);
     this.addCombo(null, 0.9, false);
@@ -2028,7 +2187,7 @@ export class Sim {
   }
 
   debugFever() {
-    if (this.status === "play") this.startFever(9);
+    if (this.status === "play") this.startFever(6);
   }
 
   debugCannon() {
@@ -2070,7 +2229,7 @@ export class Sim {
       return;
     }
     this.comboLeft = this.comboTimerMax;
-    this.stage = Math.min(7, this.combo);
+    this.stage = stageForCombo(this.combo);
   }
 
   /** Test hook: jump the smoothed stage mixes straight to their targets (screenshot capture in slow headless GPUs). */
@@ -2078,7 +2237,11 @@ export class Sim {
     if (this.status !== "play") return;
     this.zeroMix = clampValue(zero, 0, 1);
     this.darkMix = clampValue(dark, 0, 1);
-    this.stage = Math.min(7, this.combo);
+    this.omegaMix = this.combo >= 8 ? 1 : 0;
+    this.infinityMix = this.combo >= 10 ? 1 : 0;
+    this.godMix = this.combo >= 15 ? 1 : 0;
+    this.milestonePulse = 0;
+    this.stage = stageForCombo(this.combo);
   }
 
   debugSpawnAhead(kind: ActorKind = "car") {
@@ -2122,6 +2285,8 @@ export class Sim {
     const zBase = demo ? -64 - this.speed * 0.4 : -84 - this.speed * 0.18;
     const lanes = shuffled(LANES);
     const d = this.diff();
+    /* v5: longer combos raise the share of lane-blocking patterns (2-lane wall, staggered 3-lane slalom) */
+    const comboPressure = demo ? 0 : Math.min(1, Math.max(0, (this.combo - 2) / 6));
     let solidCount = 1;
     if (demo) solidCount = 1;
     else if (this.distance >= 420 * d.densityRamp) {
@@ -2130,23 +2295,51 @@ export class Sim {
     }
     const used = new Set<number>();
     const solidActors: Actor[] = [];
-
-    for (let i = 0; i < lanes.length && solidActors.length < solidCount; i++) {
-      const lane = lanes[i] as number;
-      if (lane === undefined) continue;
-      if (demo && lane === this.laneTarget) continue;
-      if (used.has(lane)) continue;
-      used.add(lane);
+    const rollKind = (): ActorKind => {
       const roll = Math.random();
-      let kind: ActorKind = "car";
-      if (roll < 0.08) kind = "barrier";
-      else if (roll < 0.28) kind = "truck";
-      else if (roll < 0.4) kind = "sport";
-      else if (roll < 0.46) kind = "police";
-      else if (roll < 0.5) kind = "ambulance";
-      const z = zBase - solidActors.length * 7 - Math.random() * 3;
-      const placed = this.placeAt(kind, lane, z, Math.floor(Math.random() * 6));
+      if (roll < 0.08) return "barrier";
+      if (roll < 0.28) return "truck";
+      if (roll < 0.4) return "sport";
+      if (roll < 0.46) return "police";
+      if (roll < 0.5) return "ambulance";
+      return "car";
+    };
+    const placeSolid = (lane: number, z: number) => {
+      if (used.has(lane)) return;
+      used.add(lane);
+      const placed = this.placeAt(rollKind(), lane, z, Math.floor(Math.random() * 6));
       if (placed) solidActors.push(placed);
+    };
+
+    let pattern: "random" | "wall" | "slalom" = "random";
+    if (!demo && this.distance >= 420 * d.densityRamp && comboPressure > 0) {
+      const rp = Math.random();
+      const slalomP = comboPressure * COMBO_TUNING.slalomChanceMax;
+      const wallP = comboPressure * COMBO_TUNING.wallChanceMax;
+      if (rp < slalomP) pattern = "slalom";
+      else if (rp < slalomP + wallP) pattern = "wall";
+    }
+
+    if (pattern === "wall") {
+      /* two adjacent lanes blocked at the same depth — a "wall" you must leave */
+      const startLane = -2 + Math.floor(Math.random() * 4);
+      placeSolid(startLane, zBase);
+      placeSolid(startLane + 1, zBase - 0.5 - Math.random() * 1.2);
+    } else if (pattern === "slalom") {
+      /* three staggered lanes across the road — weave left/right/left */
+      const picks = lanes.slice(0, 3);
+      picks.forEach((lane, i) => placeSolid(lane, zBase - i * 4.4 - Math.random() * 1.1));
+    } else {
+      for (let i = 0; i < lanes.length && solidActors.length < solidCount; i++) {
+        const lane = lanes[i] as number;
+        if (lane === undefined) continue;
+        if (demo && lane === this.laneTarget) continue;
+        if (used.has(lane)) continue;
+        used.add(lane);
+        const z = zBase - solidActors.length * 7 - Math.random() * 3;
+        const placed = this.placeAt(rollKind(), lane, z, Math.floor(Math.random() * 6));
+        if (placed) solidActors.push(placed);
+      }
     }
 
     /* jump arcs / air rings over some solid obstacles */
@@ -2180,16 +2373,16 @@ export class Sim {
         this.placeAt("coin", lane, z - 3.2);
         this.placeAt("coin", lane, z - 6.4);
         itemsPlaced += 1;
-      } else if (roll < 0.48) {
+      } else if (roll < 0.36 + COMBO_TUNING.fuelCanChance) {
         this.placeAt("fuel", lane, zBase + 2);
         itemsPlaced += 1;
-      } else if (roll < 0.6) {
+      } else if (roll < 0.48) {
         this.placeAt("box", lane, zBase + 2);
         itemsPlaced += 1;
-      } else if (roll < 0.78) {
+      } else if (roll < 0.72) {
         this.placeAt("stripe", lane, zBase + 4);
         itemsPlaced += 1;
-      } else if (roll < 0.86 && (demo || this.checkpoints >= 1)) {
+      } else if (roll < 0.8 && (demo || this.checkpoints >= 1)) {
         this.placeAt("oil", lane, zBase + 2);
         itemsPlaced += 1;
       }
@@ -2485,12 +2678,17 @@ export class Sim {
       best: garage.best,
       fuel: Math.max(0, this.fuel),
       combo: this.combo,
-      comboName: this.combo > 0 ? (COMBO_NAMES[Math.min(7, this.combo)] ?? "하이퍼차!") : "",
+      comboName: comboNameFor(this.combo),
       comboLeft: Math.max(0, this.comboLeft),
       comboTimerMax: this.comboTimerMax,
       stage: this.stage,
       darkMix: this.darkMix,
       zeroMix: this.zeroMix,
+      omegaMix: this.omegaMix,
+      infinityMix: this.infinityMix,
+      godMix: this.godMix,
+      milestonePulse: this.milestonePulse,
+      milestoneSeq: this.milestoneSeq,
       difficulty: getSettings().difficulty,
       callout: this.callout,
       calloutKind: this.calloutKind,
@@ -2578,6 +2776,12 @@ export function installControls() {
     getComboTimerMax: () => sim.comboTimerMax,
     getDarkMix: () => sim.darkMix,
     getZeroMix: () => sim.zeroMix,
+    getOmegaMix: () => sim.omegaMix,
+    getInfinityMix: () => sim.infinityMix,
+    getGodMix: () => sim.godMix,
+    getMilestoneSeq: () => sim.milestoneSeq,
+    getMilestonePulse: () => sim.milestonePulse,
+    getDeathByCrash: () => sim.deathByCrash,
     getDifficulty: () => sim.diff().id,
     getDifficultyConfig: () => sim.diff(),
     getSmashCount: () => sim.smash,
@@ -2603,7 +2807,12 @@ export function installControls() {
     approachCheckpoint: () => sim.debugApproachCheckpoint(),
     getTheme: () => sim.theme,
     getTank: () => sim.tank,
+    getTankCooldown: () => sim.tankCooldown,
+    getTankUses: () => sim.tankUses,
+    getFeverArm: () => sim.feverArm,
     getFever: () => sim.fever,
+    getFeverT: () => sim.feverT,
+    getFeverMax: () => sim.feverMax,
     getFeverGauge: () => sim.feverGauge,
     debugTank: () => sim.debugTank(),
     debugSport: () => sim.debugSport(),
@@ -2653,6 +2862,12 @@ declare global {
       getComboTimerMax: () => number;
       getDarkMix: () => number;
       getZeroMix: () => number;
+      getOmegaMix: () => number;
+      getInfinityMix: () => number;
+      getGodMix: () => number;
+      getMilestoneSeq: () => number;
+      getMilestonePulse: () => number;
+      getDeathByCrash: () => boolean;
       getDifficulty: () => string;
       getDifficultyConfig: () => Difficulty;
       getSmashCount: () => number;
@@ -2675,7 +2890,12 @@ declare global {
       approachCheckpoint: () => void;
       getTheme: () => number;
       getTank: () => number;
+      getTankCooldown: () => number;
+      getTankUses: () => number;
+      getFeverArm: () => number;
       getFever: () => boolean;
+      getFeverT: () => number;
+      getFeverMax: () => number;
       getFeverGauge: () => number;
       debugTank: () => void;
       debugSport: () => void;

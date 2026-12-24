@@ -831,3 +831,191 @@
   text-shadow: 0 0 20px rgba(var(--stage-rgb), 0.95) !important;
 }
 
+
+/* ================================================================== */
+/* v5: beyond-max combos — 오메가차 (×8~9) · 인피니티차 (×10~14) · 갓차 (×15+) */
+/* ================================================================== */
+
+.milestone-burst {
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at 50% 42%,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(var(--stage-rgb), 0.45) 26%,
+    rgba(var(--stage-rgb), 0) 64%
+  );
+  transform-origin: 50% 42%;
+  animation: milestone-flash 0.6s ease-out forwards;
+}
+@keyframes milestone-flash {
+  0% {
+    transform: scale(0.65);
+  }
+  45% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1.28);
+  }
+}
+
+/* ---------------- 오메가차: deep purple / electric magenta black-hole ---------------- */
+.omega-tint {
+  background: linear-gradient(180deg, rgba(46, 0, 104, 0.5), rgba(255, 43, 214, 0.1) 46%, rgba(18, 0, 42, 0.55));
+  mix-blend-mode: screen;
+}
+.omega-vortex {
+  position: absolute;
+  left: 50%;
+  top: 30%;
+  width: min(124vmin, 980px);
+  height: min(124vmin, 980px);
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(176, 38, 255, 0) 0deg,
+    rgba(176, 38, 255, 0.6) 55deg,
+    rgba(255, 43, 214, 0.85) 115deg,
+    rgba(120, 20, 255, 0) 185deg,
+    rgba(255, 43, 214, 0.45) 255deg,
+    rgba(176, 38, 255, 0) 335deg
+  );
+  -webkit-mask-image: radial-gradient(circle, transparent 0 24%, #000 38%, #000 52%, transparent 68%);
+  mask-image: radial-gradient(circle, transparent 0 24%, #000 38%, #000 52%, transparent 68%);
+  animation: omega-spin 6.5s linear infinite;
+  mix-blend-mode: screen;
+  filter: blur(2px);
+}
+.omega-vortex-b {
+  width: min(78vmin, 620px);
+  height: min(78vmin, 620px);
+  animation-duration: 3.4s;
+  animation-direction: reverse;
+  opacity: 0.8;
+}
+.omega-ring {
+  box-shadow:
+    inset 0 0 60px 6px rgba(255, 43, 214, 0.42),
+    inset 0 0 140px 22px rgba(176, 38, 255, 0.45);
+  animation: fever-throb 0.22s ease-in-out infinite alternate;
+}
+@keyframes omega-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------------- 인피니티차: gold / white flash overdrive ---------------- */
+.infinity-tint {
+  background: radial-gradient(
+    ellipse at 50% 38%,
+    rgba(255, 250, 210, 0.3),
+    rgba(255, 205, 70, 0.12) 36%,
+    rgba(70, 42, 0, 0.24) 100%
+  );
+  mix-blend-mode: screen;
+}
+.infinity-rails {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(255, 246, 200, 0) 0 24px,
+    rgba(255, 226, 120, 0.55) 24px 28px,
+    rgba(255, 255, 255, 0.9) 28px 30px,
+    rgba(255, 200, 60, 0) 30px 52px
+  );
+  -webkit-mask-image: linear-gradient(90deg, #000 0 15%, transparent 27%, transparent 73%, #000 85%);
+  mask-image: linear-gradient(90deg, #000 0 15%, transparent 27%, transparent 73%, #000 85%);
+  animation: infinity-flow 0.32s linear infinite;
+  opacity: 0.6;
+  mix-blend-mode: screen;
+}
+@keyframes infinity-flow {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 0 52px;
+  }
+}
+.infinity-pulse {
+  background: radial-gradient(ellipse at 50% 36%, rgba(255, 255, 255, 0.22), rgba(255, 220, 90, 0.1) 44%, transparent 70%);
+  animation: fever-throb 0.15s ease-in-out infinite alternate;
+  mix-blend-mode: screen;
+}
+
+/* ---------------- 갓차: aurora prism neon cycle ---------------- */
+.god-aurora {
+  position: absolute;
+  inset: -12%;
+  background: conic-gradient(from 0deg at 50% 32%, #ff2a4a, #ffd24a, #22e6ff, #b44bff, #ff2a4a);
+  opacity: 0.2;
+  mix-blend-mode: screen;
+  filter: blur(34px) hue-rotate(0deg);
+  animation: god-cycle 4.2s linear infinite;
+}
+@keyframes god-cycle {
+  from {
+    filter: blur(34px) hue-rotate(0deg);
+  }
+  to {
+    filter: blur(34px) hue-rotate(360deg);
+  }
+}
+.god-prism {
+  background: repeating-linear-gradient(
+    115deg,
+    rgba(255, 42, 74, 0.07) 0 44px,
+    rgba(34, 230, 255, 0.07) 44px 88px,
+    rgba(255, 210, 74, 0.07) 88px 132px,
+    rgba(180, 75, 255, 0.07) 132px 176px
+  );
+  box-shadow:
+    inset 0 0 44px 4px rgba(255, 255, 255, 0.18),
+    inset 0 0 110px 18px rgba(var(--stage-rgb), 0.26);
+  mix-blend-mode: screen;
+  animation: fever-throb 0.3s ease-in-out infinite alternate;
+}
+
+/* beyond-max side rails + combo impact + callouts */
+.side-rails-infinity .fever-rail,
+.side-rails-god .fever-rail {
+  width: clamp(17px, 3vw, 32px);
+}
+.side-rails-god .fever-rail {
+  animation: god-cycle 3s linear infinite;
+}
+.combo-impact-omega .combo-impact-x,
+.combo-impact-infinity .combo-impact-x,
+.combo-impact-god .combo-impact-x {
+  filter: drop-shadow(0 0 28px rgba(var(--stage-rgb), 0.95)) drop-shadow(0 0 64px rgba(var(--stage-rgb), 0.6));
+}
+.callout-break {
+  animation: callout-pop 1.05s cubic-bezier(0.2, 0.9, 0.3, 1.2) forwards;
+  -webkit-text-stroke: 3px #14181d;
+  paint-order: stroke fill;
+  text-shadow:
+    3px 3px 0 #14181d,
+    0 0 24px rgba(255, 42, 26, 0.9);
+}
+.callout-milestone {
+  animation: callout-pop 1.5s cubic-bezier(0.2, 0.9, 0.3, 1.2) forwards;
+  -webkit-text-stroke: 3px #14181d;
+  paint-order: stroke fill;
+  text-shadow:
+    3px 3px 0 #14181d,
+    0 0 26px rgba(var(--stage-rgb), 0.95);
+}
+.hud-omega [data-testid="combo-badge"],
+.hud-infinity [data-testid="combo-badge"],
+.hud-god [data-testid="combo-badge"] {
+  box-shadow:
+    0 0 0 2px rgba(255, 255, 255, 0.5),
+    0 0 22px rgba(var(--stage-rgb), 0.95),
+    3px 3px 0 #000 !important;
+}
