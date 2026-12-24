@@ -337,9 +337,9 @@ function Player() {
       </mesh>
       <group ref={root}>
         <group ref={face} position={[0, 1.2, 0]}>
-          <FxLoop urls={BOOST_FX} active={() => sim.boost > 0} fps={10} size={[3.5, 3.5]} position={[0, 0.05, -0.05]} />
-          <FxLoop urls={SLIP_FX} active={() => sim.slip || sim.rush > 0} fps={14} size={[1.55, 2.5]} position={[0, -0.25, -0.35]} />
-          <FxBurst urls={HIT_FX} pulse={hitPulse} fps={12} size={[2.8, 2.8]} />
+          <FxLoop urls={BOOST_FX} active={() => sim.boost > 0 || sim.rush > 0} fps={16} size={[6.4, 6.4]} position={[0, 0.15, 0.15]} />
+          <FxLoop urls={SLIP_FX} active={() => sim.slip || sim.rush > 0} fps={18} size={[2.4, 3.6]} position={[0, -0.15, -0.2]} />
+          <FxBurst urls={HIT_FX} pulse={hitPulse} fps={14} size={[4.2, 4.2]} />
           {mats.map((mat, index) => (
             <mesh key={HERO_URLS[index]} material={mat} renderOrder={2}>
               <planeGeometry args={[2.55, 2.55]} />
@@ -375,24 +375,59 @@ function Dust({ pulse }: { pulse: { current: number } }) {
 
 function Vortex() {
   const ref = useRef<THREE.Group>(null);
+  const glowMap = useMemo(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    const radial = ctx.createRadialGradient(128, 128, 8, 128, 128, 122);
+    radial.addColorStop(0, "rgba(255,255,255,1)");
+    radial.addColorStop(0.28, "rgba(210,236,255,0.85)");
+    radial.addColorStop(0.55, "rgba(90,170,255,0.28)");
+    radial.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = radial;
+    ctx.fillRect(0, 0, 256, 256);
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    return map;
+  }, []);
+  const blast = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        map: glowMap,
+        color: "#ffffff",
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    [glowMap],
+  );
   useFrame((_, delta) => {
     const group = ref.current;
     if (!group) return;
-    group.visible = sim.boost > 0 && sim.status === "play";
-    group.position.set(sim.x, 0.85 + sim.y, 0);
-    group.rotation.y += delta * 7;
-    group.rotation.z += delta * 2;
+    const on = sim.status === "play" && (sim.boost > 0 || sim.rush > 0 || sim.slip || sim.wreck > 0.2);
+    group.visible = on;
+    if (!on) return;
+    group.position.set(sim.x, 0.7 + sim.y, 0.2);
+    group.rotation.z += delta * (sim.boost > 0 ? 9 : 5);
+    const scale = sim.wreck > 0.2 ? 1.7 : sim.boost > 0 ? 1.35 : 1;
+    group.scale.setScalar(scale);
   });
   return (
     <group ref={ref} visible={false}>
-      <mesh rotation={[Math.PI / 2.4, 0, 0]} material={glow}>
-        <torusGeometry args={[1.35, 0.07, 8, 28]} />
+      <mesh material={blast} position={[0, 0.4, 0.4]}>
+        <planeGeometry args={[7.2, 7.2]} />
       </mesh>
-      <mesh rotation={[Math.PI / 2.1, 0.8, 0.4]} material={glow}>
-        <torusGeometry args={[1.9, 0.05, 8, 28]} />
+      <mesh rotation={[Math.PI / 2.5, 0, 0]} material={glow}>
+        <torusGeometry args={[1.7, 0.09, 8, 32]} />
       </mesh>
-      <mesh rotation={[1.2, 0.2, 1]} material={glow}>
-        <torusGeometry args={[2.35, 0.04, 6, 24]} />
+      <mesh rotation={[Math.PI / 2.15, 0.6, 0.4]} material={glow}>
+        <torusGeometry args={[2.35, 0.06, 8, 32]} />
+      </mesh>
+      <mesh rotation={[1.15, 0.2, 0.8]} material={glow}>
+        <torusGeometry args={[3.05, 0.045, 6, 28]} />
       </mesh>
     </group>
   );
@@ -721,6 +756,7 @@ function Scene() {
         <Actor key={index} index={index} />
       ))}
       <Sparks />
+      <Vortex />
       <Rig />
     </>
   );

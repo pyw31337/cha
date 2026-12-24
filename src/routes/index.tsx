@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { RaceCanvas } from "@/game/RaceCanvas";
 import { unlockAudio } from "@/game/audio";
@@ -15,6 +15,8 @@ function holdKey(code: string, down: boolean) {
 function Home() {
   const hud = useHud();
   const [ready, setReady] = useState(false);
+  const [pausedOn, setPausedOn] = useState(false);
+  const paused = useRef(false);
 
   useEffect(() => {
     const detach = installControls();
@@ -24,7 +26,7 @@ function Home() {
     const loop = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      sim.step(dt);
+      if (!(paused.current && sim.status === "play")) sim.step(dt);
       frame = requestAnimationFrame(loop);
     };
     frame = requestAnimationFrame(loop);
@@ -37,49 +39,94 @@ function Home() {
 
   function play() {
     unlockAudio();
+    paused.current = false;
+    setPausedOn(false);
     sim.start();
   }
 
-  const stroke = { WebkitTextStroke: "6px #111", paintOrder: "stroke fill" } as const;
+  const stroke = { WebkitTextStroke: "7px #14181d", paintOrder: "stroke fill" } as const;
+  const kmLabel = hud.km >= 10 ? `${Math.round(hud.km)} Km` : `${hud.km.toFixed(2)} Km`;
+  const segments = 16;
+  const filled = Math.round((Math.max(0, Math.min(100, hud.fuel)) / 100) * segments);
 
   return (
     <main className="relative h-dvh w-full overflow-hidden bg-[#79c8f5] text-white touch-none select-none">
       <div className="absolute inset-0">{ready ? <RaceCanvas /> : null}</div>
 
-      <header className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-3">
-        <div>
-          <p className="font-display text-5xl leading-none text-white" style={stroke}>
-            {hud.score}
-          </p>
-          <p className="mt-1 font-display text-xl leading-none text-[#ffd000]" style={{ textShadow: "0 2px 0 #111" }}>
-            ● {hud.gold}
-          </p>
-        </div>
-        <div className="rounded-xl border-2 border-white/80 bg-[#ff4d6a] px-3 py-1 text-right shadow-[3px_3px_0_#111]">
-          <p className="text-[10px] font-bold tracking-wide">다음 목표</p>
-          <p className="font-display text-lg leading-none">{hud.goal}</p>
-        </div>
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-2 bg-black/40">
+        <div className="h-full bg-[#3ec6ff]" style={{ width: `${Math.max(6, hud.fuel)}%` }} />
+      </div>
+
+      {hud.phase === "play" ? (
+        <button
+          type="button"
+          aria-label={pausedOn ? "계속" : "일시정지"}
+          className="absolute top-3 left-2 z-20 flex h-9 w-10 items-center justify-center rounded-md bg-black/45 text-white"
+          onClick={() => {
+            paused.current = !paused.current;
+            setPausedOn(paused.current);
+          }}
+        >
+          {pausedOn ? "▶" : "Ⅱ"}
+        </button>
+      ) : null}
+
+      <header className="pointer-events-none absolute top-5 left-3 z-10">
+        <p className="font-display text-[64px] leading-none text-white" style={stroke}>
+          {hud.score}
+        </p>
+        <p className="mt-1 flex items-center gap-1 font-display text-[28px] leading-none text-white" style={stroke}>
+          <Coin /> {hud.gold}
+        </p>
       </header>
+
+      <div className="pointer-events-none absolute top-2 right-[22%] z-10 text-center">
+        <p className="text-[11px] font-bold text-white" style={{ textShadow: "0 1px 0 #111" }}>
+          다음 목표
+        </p>
+        <div className="mx-auto mt-0.5 flex size-11 items-center justify-center rounded-md border-2 border-[#111] bg-[#ffe14a]">
+          <Face />
+        </div>
+        <p className="font-display text-xl leading-none text-white" style={{ textShadow: "0 2px 0 #111" }}>
+          {hud.combo}
+        </p>
+      </div>
+
+      <p
+        className="pointer-events-none absolute top-3 right-3 z-10 font-display text-3xl text-white"
+        style={stroke}
+      >
+        {Math.max(1, Math.round(hud.km * 100))}
+      </p>
 
       {hud.callout ? (
         <p
-          className="pointer-events-none absolute top-[18%] left-1/2 -translate-x-1/2 font-display text-4xl text-[#ffe14a]"
+          className="pointer-events-none absolute top-[16%] left-1/2 z-10 -translate-x-1/2 font-display text-5xl text-[#ffe14a]"
           style={stroke}
         >
-          {hud.callout}
+          {hud.callout === "충돌" ? "쾅" : hud.callout}
         </p>
       ) : null}
 
-      <div className="pointer-events-none absolute inset-0">
+      {hud.boosting ? (
+        <p
+          className="pointer-events-none absolute top-[34%] left-4 z-10 -rotate-6 font-display text-5xl text-[#ff9a1a]"
+          style={{ WebkitTextStroke: "6px #5a2a00", paintOrder: "stroke fill" }}
+        >
+          TURBO
+        </p>
+      ) : null}
+
+      <div className="pointer-events-none absolute inset-0 z-10">
         {hud.floaters.map((floater) => (
           <span
             key={floater.id}
-            className="absolute top-[46%] font-display text-3xl text-white"
+            className="absolute top-[42%] font-display text-4xl text-white"
             style={{
-              left: `${50 + floater.x * 28}%`,
+              left: `${50 + floater.x * 22}%`,
               opacity: Math.max(0, floater.life),
-              transform: `translate(-50%, ${-(1 - floater.life) * 36}px)`,
-              WebkitTextStroke: "4px #16324f",
+              transform: `translate(-50%, ${-(1 - floater.life) * 48}px)`,
+              WebkitTextStroke: "5px #1a2740",
               paintOrder: "stroke fill",
             }}
           >
@@ -88,65 +135,64 @@ function Home() {
         ))}
       </div>
 
-      {hud.phase === "play" ? (
-        <>
-          <button
-            type="button"
-            aria-label="터보"
-            className="absolute bottom-28 left-3 flex h-16 w-20 items-center justify-center rounded-xl border-4 border-[#111] bg-[#ff9f1a] font-display text-xl text-[#111]"
-            onPointerDown={(event) => {
-              event.preventDefault();
-              sim.wantTurbo = true;
-            }}
-          >
-            터보 {hud.turbo}
-          </button>
-          <button
-            type="button"
-            aria-label="점프"
-            className="absolute top-[30%] right-3 flex size-20 items-center justify-center rounded-full border-4 border-[#16324f] bg-[#ffd000] font-display text-lg text-[#16324f]"
-            onPointerDown={(event) => {
-              event.preventDefault();
-              event.currentTarget.setPointerCapture(event.pointerId);
-              holdKey("Space", true);
-            }}
-            onPointerUp={() => holdKey("Space", false)}
-            onPointerCancel={() => holdKey("Space", false)}
-          >
-            JUMP
-          </button>
-        </>
+      {hud.phase === "play" && !pausedOn ? (
+        <button
+          type="button"
+          aria-label="점프"
+          className="absolute top-[28%] right-2 z-20 size-24"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            holdKey("Space", true);
+          }}
+          onPointerUp={() => holdKey("Space", false)}
+          onPointerCancel={() => holdKey("Space", false)}
+        >
+          <JumpBadge />
+        </button>
       ) : null}
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-32 flex flex-col items-center">
-        <p className="font-display text-6xl leading-none text-white" style={stroke}>
-          {hud.km.toFixed(1)} Km
+      <div className="pointer-events-none absolute inset-x-0 bottom-[18%] z-10 flex flex-col items-center">
+        <p className="font-display text-[68px] leading-none text-white" style={stroke}>
+          {kmLabel}
         </p>
-        <div className="mt-1 flex w-[min(92vw,420px)] items-center gap-2">
-          <span className="font-display text-sm text-[#ff3b30]" style={{ textShadow: "0 1px 0 #111" }}>
-            연료
+        <div className="mt-1 flex items-center gap-1">
+          <span className="text-[10px] font-bold leading-tight text-white/90">
+            Pow
+            <br />
+            Eco
           </span>
-          <div className="relative h-5 flex-1 overflow-hidden border-2 border-[#111] bg-[#111]">
-            <div
-              className="h-full"
-              style={{
-                width: `${Math.max(0, Math.min(100, hud.fuel))}%`,
-                background: "linear-gradient(90deg,#ff2a2a 0%,#ff8a00 35%,#ffe14a 62%,#7dff3a 100%)",
-              }}
-            />
-            <div
-              className="absolute inset-0"
-              style={{
-                backgroundImage: "repeating-linear-gradient(90deg, transparent 0 14px, rgba(0,0,0,.55) 14px 16px)",
-              }}
-            />
+          <GasCan />
+          <div className="flex h-5 w-[min(46vw,280px)] gap-px overflow-hidden border-2 border-[#111] bg-[#111]">
+            {Array.from({ length: segments }, (_, index) => {
+              const on = index < filled;
+              const t = index / (segments - 1);
+              const color = t < 0.35 ? "#ff5a1f" : t < 0.62 ? "#ffe14a" : "#7dff3a";
+              return <div key={index} className="h-full flex-1" style={{ background: on ? color : "#2a2a2a" }} />;
+            })}
           </div>
-          <span className="w-8 text-xs font-bold text-white">{hud.slip || hud.boosting ? "Pow" : "Eco"}</span>
+          <span className="w-8 text-center font-display text-sm text-white" style={{ textShadow: "0 1px 0 #111" }}>
+            {Math.round(hud.speed)}
+          </span>
         </div>
       </div>
 
+      {pausedOn && hud.phase === "play" ? (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/35">
+          <button
+            type="button"
+            className="rounded-full border-4 border-[#111] bg-[#ffd000] px-8 py-3 font-display text-3xl text-[#111]"
+            onClick={() => {
+              paused.current = false;
+              setPausedOn(false);
+            }}
+          >
+            계속
+          </button>
+        </div>
+      ) : null}
       {hud.phase !== "play" ? (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#16324f]/55 p-5">
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#16324f]/55 p-5">
           <div className="w-full max-w-sm rounded-2xl border-4 border-[#111] bg-[#fff8ea] p-5 text-center text-[#1a1c1f]">
             <p className="font-display text-5xl leading-none text-[#e10600]">잉크 질주</p>
             <p className="mt-2 text-sm leading-relaxed">
@@ -174,14 +220,16 @@ function Home() {
         </div>
       ) : null}
 
-      <div className="absolute inset-x-0 bottom-2 flex items-end justify-between px-2 pb-[max(8px,env(safe-area-inset-bottom))]">
-        <LaneButton label="왼쪽" code="ArrowLeft">
-          ◀
-        </LaneButton>
-        <LaneButton label="오른쪽" code="ArrowRight">
-          ▶
-        </LaneButton>
-      </div>
+      {hud.phase === "play" && !pausedOn ? (
+        <div className="absolute inset-x-0 bottom-1 z-20 flex items-end justify-between px-1 pb-[max(4px,env(safe-area-inset-bottom))]">
+          <LaneButton label="왼쪽" code="ArrowLeft">
+            <Chevron dir="left" />
+          </LaneButton>
+          <LaneButton label="오른쪽" code="ArrowRight">
+            <Chevron dir="right" />
+          </LaneButton>
+        </div>
+      ) : null}
     </main>
   );
 }
@@ -191,7 +239,7 @@ function LaneButton({ label, code, children }: { label: string; code: string; ch
     <button
       type="button"
       aria-label={label}
-      className="flex h-24 w-28 items-center justify-center rounded-2xl border-2 border-white/70 bg-black/35 font-display text-5xl text-white"
+      className="flex size-28 items-center justify-center rounded-full border-4 border-white/80 bg-white/25 font-display text-5xl text-white shadow-[inset_0_0_0_8px_rgba(0,0,0,0.18)]"
       onPointerDown={(event) => {
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -203,5 +251,57 @@ function LaneButton({ label, code, children }: { label: string; code: string; ch
     >
       {children}
     </button>
+  );
+}
+
+function Coin() {
+  return (
+    <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
+      <circle cx="16" cy="16" r="13" fill="#ffd000" stroke="#111" strokeWidth="2" />
+      <circle cx="16" cy="16" r="8" fill="none" stroke="#e0a000" strokeWidth="2" />
+    </svg>
+  );
+}
+
+function Face() {
+  return (
+    <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+      <circle cx="16" cy="16" r="12" fill="#fff" stroke="#111" strokeWidth="2" />
+      <circle cx="11" cy="15" r="2" fill="#111" />
+      <circle cx="21" cy="15" r="2" fill="#111" />
+      <path d="M11 21c1.5 2 8.5 2 10 0" fill="none" stroke="#111" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function GasCan() {
+  return (
+    <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="7" y="8" width="14" height="18" rx="2" fill="#ff3b30" stroke="#111" strokeWidth="2" />
+      <path d="M21 12h4l2 3v7h-6" fill="none" stroke="#111" strokeWidth="2" />
+      <rect x="10" y="5" width="6" height="4" fill="#ffd000" stroke="#111" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+function Chevron({ dir }: { dir: "left" | "right" }) {
+  const d = dir === "left" ? "M20 6 L8 16 L20 26" : "M12 6 L24 16 L12 26";
+  return (
+    <svg width="64" height="64" viewBox="0 0 32 32" aria-hidden="true">
+      <path d={d} fill="none" stroke="#fff" strokeWidth="4" strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function JumpBadge() {
+  return (
+    <svg viewBox="0 0 120 120" className="size-full drop-shadow-[0_3px_0_#16324f]">
+      <circle cx="60" cy="60" r="54" fill="#2f6dff" stroke="#16324f" strokeWidth="6" />
+      <path d="M34 74c18-6 28-28 52-34" fill="none" stroke="#ff9a1a" strokeWidth="14" strokeLinecap="round" />
+      <path d="M74 28l16 8-14 12" fill="#ff9a1a" stroke="#16324f" strokeWidth="3" strokeLinejoin="round" />
+      <text x="60" y="96" textAnchor="middle" fontSize="22" fontWeight="700" fill="#ffe14a" stroke="#16324f" strokeWidth="4" paintOrder="stroke">
+        JUMP
+      </text>
+    </svg>
   );
 }
