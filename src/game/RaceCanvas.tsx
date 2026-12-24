@@ -673,7 +673,7 @@ function Sky() {
   const { scene } = useThree();
   useLayoutEffect(() => {
     scene.background = new THREE.Color("#79c8f5");
-    scene.fog = new THREE.Fog("#9ed6f6", 48, 175);
+    scene.fog = new THREE.Fog("#9ed6f6", 70, 230);
     return () => {
       scene.background = null;
       scene.fog = null;
@@ -688,17 +688,17 @@ function Rig() {
   const look = useMemo(() => new THREE.Vector3(), []);
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    desired.set(sim.x, 4.15, 6.6);
+    desired.set(sim.x, 8.6, 13.4);
     if (sim.shake > 0) {
       desired.x += (Math.random() - 0.5) * sim.shake * 0.28;
       desired.y += (Math.random() - 0.5) * sim.shake * 0.12;
     }
     camera.position.lerp(desired, 1 - Math.exp(-6 * dt));
-    look.set(sim.x, 0.4, -14);
+    look.set(sim.x, 0.5, -24);
     camera.lookAt(look);
     if (camera instanceof THREE.PerspectiveCamera) {
       const kick = sim.boost > 0 || sim.rush > 0 ? 8 : 0;
-      const target = 46 + Math.min(sim.speed, 58) * 0.22 + kick;
+      const target = 52 + Math.min(sim.speed, 58) * 0.16 + kick;
       camera.fov += (target - camera.fov) * (1 - Math.exp(-3 * dt));
       camera.updateProjectionMatrix();
     }
@@ -730,7 +730,7 @@ export function RaceCanvas() {
   return (
     <Canvas
       dpr={[1, 1.5]}
-      camera={{ position: [0, 4.15, 6.6], fov: 46, near: 0.1, far: 280 }}
+      camera={{ position: [0, 8.6, 13.4], fov: 52, near: 0.1, far: 320 }}
       gl={{ antialias: true, powerPreference: "high-performance" }}
     >
       <Scene />
