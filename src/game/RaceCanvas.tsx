@@ -591,23 +591,26 @@ function Coast() {
 function Sparks() {
   const geom = useMemo(() => {
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(sim.sparks.length * 3), 3));
+    const positions = new Float32Array(sim.sparks.length * 3);
+    for (let i = 0; i < sim.sparks.length; i++) positions[i * 3 + 1] = -40;
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     return geometry;
   }, []);
   useFrame(() => {
     const attr = geom.getAttribute("position") as THREE.BufferAttribute;
     const arr = attr.array as Float32Array;
+    let hot = false;
     sim.sparks.forEach((spark, i) => {
       if (spark.life <= 0) {
-        arr[i * 3] = 0;
         arr[i * 3 + 1] = -40;
-        arr[i * 3 + 2] = 0;
-      } else {
-        arr[i * 3] = spark.x;
-        arr[i * 3 + 1] = spark.y;
-        arr[i * 3 + 2] = spark.z;
+        return;
       }
+      hot = true;
+      arr[i * 3] = spark.x;
+      arr[i * 3 + 1] = spark.y;
+      arr[i * 3 + 2] = spark.z;
     });
+    if (!hot) return;
     attr.needsUpdate = true;
   });
   return (
@@ -683,7 +686,7 @@ export function RaceCanvas() {
     <Canvas
       dpr={[1, 1.15]}
       camera={{ position: [0, 7.6, 10.6], fov: 48, near: 0.1, far: 240 }}
-      gl={{ antialias: false, powerPreference: "high-performance", stencil: false }}
+      gl={{ antialias: false, alpha: false, powerPreference: "high-performance", stencil: false }}
     >
       <Scene />
     </Canvas>

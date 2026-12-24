@@ -2,6 +2,7 @@ import { playBoost, playCheckpoint, playCoin, playCrash, playFuel, playJump, pla
 import { useHud, type Floater, type Phase } from "@/game/store";
 
 export const LANE_W = 2.45;
+const KM = 320;
 const LANES = [-2, -1, 0, 1, 2];
 
 export type ActorKind = "car" | "truck" | "barrier" | "fuel" | "coin" | "box" | "stripe" | "oil";
@@ -99,7 +100,7 @@ export class Sim {
   }
 
   kmValue() {
-    return this.distance / 12;
+    return this.distance / KM;
   }
 
   start() {
@@ -295,7 +296,8 @@ export class Sim {
 
   private collide(actor: Actor) {
     const ax = actor.lane * LANE_W;
-    const wide = actor.kind === "truck" ? 0.72 : actor.kind === "stripe" ? 0.7 : 0.55;
+    const wide =
+      actor.kind === "truck" ? 0.5 : actor.kind === "car" ? 0.4 : actor.kind === "barrier" ? 0.44 : 0.62;
     if (Math.abs(ax - this.x) > LANE_W * wide) return;
 
     if (actor.kind === "coin") {
@@ -434,16 +436,16 @@ export class Sim {
       lanes[i] = lanes[j] ?? 0;
       lanes[j] = swap ?? 0;
     }
-    const solids = this.speed > 30 ? 3 : Math.random() < 0.45 ? 1 : 2;
-    const z = -46 - this.speed * 0.2;
+    const solids = this.distance < 700 ? 1 : 2;
+    const z = -52 - this.speed * 0.15;
     let used = 0;
     for (let i = 0; i < solids; i++) {
       const lane = lanes[used];
       used += 1;
       if (lane === undefined) break;
       const roll = Math.random();
-      const kind: ActorKind = roll < 0.14 ? "barrier" : roll < 0.34 ? "truck" : "car";
-      this.placeAt(kind, lane, z, Math.floor(Math.random() * 5));
+      const kind: ActorKind = roll < 0.12 ? "barrier" : roll < 0.28 ? "truck" : "car";
+      this.placeAt(kind, lane, z - i * 8, Math.floor(Math.random() * 5));
     }
 
     const open = lanes.slice(used);
@@ -514,7 +516,7 @@ export class Sim {
   private goalText() {
     if (this.gold < 8) return `코인 ${8 - this.gold}`;
     if (this.passes < 12) return `추월 ${12 - this.passes}`;
-    const left = Math.max(0, Math.ceil((this.nextCp - this.distance) / 12));
+    const left = Math.max(0, Math.ceil((this.nextCp - this.distance) / KM));
     return `체크 ${left}km`;
   }
 
