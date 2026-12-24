@@ -95,14 +95,11 @@ export function Wheel({
         onWheel?.(g, index);
       }}
     >
-      <mesh rotation={[0, 0, Math.PI / 2]} material={tireMat} castShadow>
-        <cylinderGeometry args={[r, r, w, 14]} />
+      <mesh rotation={[0, 0, Math.PI / 2]} material={tireMat}>
+        <cylinderGeometry args={[r, r, w, 10]} />
       </mesh>
       <mesh rotation={[0, 0, Math.PI / 2]} material={hub}>
-        <cylinderGeometry args={[r * 0.6, r * 0.6, w + 0.03, 8]} />
-      </mesh>
-      <mesh rotation={[0, 0, Math.PI / 2]} material={darkMat}>
-        <cylinderGeometry args={[r * 0.22, r * 0.22, w + 0.06, 6]} />
+        <cylinderGeometry args={[r * 0.58, r * 0.58, w + 0.03, 6]} />
       </mesh>
     </group>
   );
@@ -230,9 +227,7 @@ function Gv80Wheel({
   onWheel?: WheelCollector;
   index: number;
 }) {
-  const gunmetal = paint("#6f7a86", { roughness: 0.35, metalness: 0.7 });
   const rimLight = paint("#b9c3cf", { roughness: 0.3, metalness: 0.8 });
-  const disc = paint("#aeb6bf", { roughness: 0.45, metalness: 0.6 });
   const caliper = paint("#e5322c", { roughness: 0.45 });
   return (
     <group
@@ -241,54 +236,57 @@ function Gv80Wheel({
         onWheel?.(g, index);
       }}
     >
-      {/* tire */}
+      {/* tire (single dark cylinder; its cap is the dark wheel background) */}
       <mesh rotation={[0, 0, Math.PI / 2]} material={tireMat} castShadow>
-        <cylinderGeometry args={[r, r, w, 20]} />
+        <cylinderGeometry args={[r, r, w, 16]} />
       </mesh>
-      {/* sidewall ring */}
-      <mesh rotation={[0, 0, Math.PI / 2]} material={paint("#0d0f12", { roughness: 0.95 })}>
-        <cylinderGeometry args={[r * 0.84, r * 0.84, w + 0.02, 18]} />
-      </mesh>
-      {/* gunmetal rim barrel */}
-      <mesh rotation={[0, 0, Math.PI / 2]} material={gunmetal}>
-        <cylinderGeometry args={[r * 0.72, r * 0.72, w * 0.5, 18]} />
-      </mesh>
-      <mesh rotation={[0, 0, Math.PI / 2]} material={rimLight}>
-        <cylinderGeometry args={[r * 0.75, r * 0.75, w * 0.58, 18]} />
-      </mesh>
-      {/* brake disc + red caliper (static-ish under the spokes) */}
-      <mesh rotation={[0, 0, Math.PI / 2]} material={disc}>
-        <cylinderGeometry args={[r * 0.52, r * 0.52, w * 0.35, 16]} />
-      </mesh>
+      {/* red brake caliper peek */}
       <mesh position={[0, r * 0.3, r * 0.32]} material={caliper}>
         <boxGeometry args={[w * 0.5, r * 0.34, r * 0.22]} />
       </mesh>
-      {/* 5 thick gunmetal spokes */}
-      {Array.from({ length: 5 }, (_, i) => (
-        <group key={i} rotation={[i * ((Math.PI * 2) / 5), 0, 0]}>
-          <mesh position={[0, r * 0.4, 0]} material={gunmetal} castShadow>
-            <boxGeometry args={[w * 1.12, r * 0.8, r * 0.28]} />
+      {/* 5 clean silver spokes (single mesh each, radiating around the axle) */}
+      {Array.from({ length: 5 }, (_, i) => {
+        const a = (i * Math.PI * 2) / 5;
+        return (
+          <mesh
+            key={i}
+            position={[0, Math.cos(a) * r * 0.44, Math.sin(a) * r * 0.44]}
+            rotation={[a, 0, 0]}
+            material={rimLight}
+            castShadow
+          >
+            <boxGeometry args={[w * 1.28, r * 0.6, r * 0.15]} />
           </mesh>
-          <mesh position={[0, r * 0.36, r * 0.15]} material={rimLight}>
-            <boxGeometry args={[w * 1.14, r * 0.68, r * 0.07]} />
-          </mesh>
-        </group>
-      ))}
-      {/* hub cap */}
+        );
+      })}
+      {/* hub cap (dark, slightly proud) */}
       <mesh rotation={[0, 0, Math.PI / 2]} material={darkMat}>
-        <cylinderGeometry args={[r * 0.2, r * 0.2, w + 0.06, 10]} />
-      </mesh>
-      <mesh rotation={[0, 0, Math.PI / 2]} material={chromeMat}>
-        <cylinderGeometry args={[r * 0.1, r * 0.1, w + 0.08, 8]} />
+        <cylinderGeometry args={[r * 0.24, r * 0.24, w + 0.16, 10]} />
       </mesh>
     </group>
   );
+}
+
+/** Outward-facing quad geometry from 4 corners (order: BL, BR, TR, TL seen from outside). */
+function quadGeo(a: Vec3, b: Vec3, c: Vec3, d: Vec3) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array([...a, ...b, ...c, ...d]), 3));
+  g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Half-width of the extruded GV80 body at height y (matches the greenhouse taper). */
+function gv80HalfWidth(y: number) {
+  return 0.95 * (1 - THREE.MathUtils.clamp((y - 1.08) / 0.76, 0, 1) * 0.11);
 }
 
 function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; onWheel?: WheelCollector }) {
   const main = paint(body, { roughness: 0.3, metalness: 0.42 });
   const trim = paint(accent, { roughness: 0.3, metalness: 0.7 });
   const blackGloss = paint("#171a1f", { roughness: 0.25, metalness: 0.5 });
+  const glass = paint("#102a44", { roughness: 0.06, metalness: 0.75, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
   const plateTex = useMemo(() => gv80PlateTexture(), []);
   const nameTex = useMemo(() => genesisLetteringTexture(), []);
   const grilleTex = useMemo(() => crestGrilleTexture(), []);
@@ -310,36 +308,35 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    const target = sim.status === "play" && (sim.stun > 0 || sim.wreck > 0 || sim.speed < 14) ? 1 : 0;
+    const target = sim.status === "play" && (sim.stun > 0 || sim.crashShake > 0 || sim.speed < 14) ? 1 : 0;
     brakeRef.current += (target - brakeRef.current) * (1 - Math.exp(-12 * dt));
     const b = brakeRef.current;
     brakeMat.color.setRGB(0.9 + b * 0.1, 0.12 + b * 0.3, 0.1 + b * 0.16);
     brakeGlowMat.opacity = 0.16 + b * 0.62;
   });
 
-  /* parabolic SUV silhouette extruded across the width (shape x = forward, y = up) */
+  /* parabolic SUV silhouette extruded across the width (shape x = -z world, y = up) */
   const bodyGeo = useMemo(() => {
     const pts: [number, number][] = [
-      [-2.42, 0.36],
-      [-2.47, 0.72],
-      [-2.45, 1.02],
-      [-2.37, 1.24],
-      [-2.26, 1.42],
-      [-1.52, 1.70],
+      [-2.44, 0.34],
+      [-2.52, 0.62],
+      [-2.52, 1.02],
+      [-2.42, 1.28],
+      [-2.28, 1.46],
+      [-1.62, 1.70],
       [-0.6, 1.82],
-      [0.18, 1.84],
-      [0.4, 1.78],
-      [1.02, 1.2],
-      [1.5, 1.1],
-      [2.05, 1.04],
-      [2.34, 0.98],
-      [2.47, 0.86],
-      [2.46, 0.6],
-      [2.38, 0.4],
-      [2.2, 0.32],
-      [1.9, 0.32],
-      [-1.9, 0.32],
-      [-2.3, 0.34],
+      [0.14, 1.84],
+      [0.42, 1.78],
+      [1.04, 1.28],
+      [1.46, 1.15],
+      [2.16, 1.02],
+      [2.48, 0.88],
+      [2.52, 0.6],
+      [2.4, 0.38],
+      [2.1, 0.3],
+      [1.85, 0.3],
+      [-1.9, 0.3],
+      [-2.34, 0.32],
     ];
     const shape = new THREE.Shape();
     pts.forEach(([x, y], i) => {
@@ -348,52 +345,56 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
     });
     shape.closePath();
     const geo = new THREE.ExtrudeGeometry(shape, {
-      depth: 1.78,
+      depth: 1.8,
       bevelEnabled: true,
-      bevelThickness: 0.06,
-      bevelSize: 0.06,
+      bevelThickness: 0.05,
+      bevelSize: 0.05,
       bevelSegments: 2,
-      curveSegments: 6,
+      curveSegments: 4,
     });
-    geo.translate(0, 0, -0.89);
+    geo.translate(0, 0, -0.9);
     geo.rotateY(Math.PI / 2);
     /* taper the greenhouse so the SUV reads as a curved parabola, not a box */
     const posAttr = geo.getAttribute("position") as THREE.BufferAttribute;
     for (let i = 0; i < posAttr.count; i++) {
       const y = posAttr.getY(i);
-      const t = THREE.MathUtils.clamp((y - 1.05) / 0.8, 0, 1);
-      posAttr.setX(i, posAttr.getX(i) * (1 - t * 0.1));
+      const t = THREE.MathUtils.clamp((y - 1.08) / 0.76, 0, 1);
+      posAttr.setX(i, posAttr.getX(i) * (1 - t * 0.11));
     }
     geo.computeVertexNormals();
     return geo;
   }, []);
 
-  /* quarter glass triangle (D-pillar) — one facing each side */
-  const quarterGeos = useMemo(() => {
-    const mk = (flip: boolean) => {
-      const s = new THREE.Shape();
-      if (!flip) {
-        s.moveTo(-0.92, 1.28);
-        s.lineTo(-1.74, 1.28);
-        s.lineTo(-1.56, 1.67);
-        s.lineTo(-1.02, 1.73);
-      } else {
-        s.moveTo(0.92, 1.28);
-        s.lineTo(1.74, 1.28);
-        s.lineTo(1.56, 1.67);
-        s.lineTo(1.02, 1.73);
-      }
-      s.closePath();
-      const geo = new THREE.ShapeGeometry(s);
-      geo.rotateY(flip ? -Math.PI / 2 : Math.PI / 2);
-      return geo;
-    };
-    return { right: mk(false), left: mk(true) };
+  /*
+   * Glass panels are built as explicit quads that sit ON the silhouette slope
+   * (offset along the surface normal). The old flat planes poked through the
+   * extruded shell, which produced the diagonal Z-fighting / clipped rear glass.
+   */
+  const glassGeos = useMemo(() => {
+    const rear = quadGeo([-0.765, 1.531, 2.359], [0.765, 1.531, 2.359], [0.725, 1.799, 1.637], [-0.725, 1.799, 1.637]);
+    const rearFrame = quadGeo([-0.81, 1.499, 2.388], [0.81, 1.499, 2.388], [0.775, 1.794, 1.594], [-0.775, 1.794, 1.594]);
+    const front = quadGeo([0.78, 1.339, -1.103], [-0.78, 1.339, -1.103], [-0.725, 1.854, -0.464], [0.725, 1.854, -0.464]);
+    const frontFrame = quadGeo([0.82, 1.297, -1.118], [-0.82, 1.297, -1.118], [-0.775, 1.86, -0.42], [0.775, 1.86, -0.42]);
+    const qxBot = gv80HalfWidth(1.32) + 0.008;
+    const qxTop = gv80HalfWidth(1.66) + 0.008;
+    const quarterR = quadGeo(
+      [qxBot, 1.32, 0.88],
+      [qxBot, 1.32, 1.64],
+      [qxTop, 1.66, 1.48],
+      [qxTop, 1.66, 0.94],
+    );
+    const quarterL = quadGeo(
+      [-qxBot, 1.32, 0.88],
+      [-qxBot, 1.32, 1.64],
+      [-qxTop, 1.66, 1.48],
+      [-qxTop, 1.66, 0.94],
+    );
+    return { rear, rearFrame, front, frontFrame, quarterR, quarterL };
   }, []);
 
   const grilleMesh = useMemo(
     () => (
-      <mesh position={[0, 0.785, -2.548]} rotation={[0, Math.PI, 0]}>
+      <mesh position={[0, 0.8, -2.576]} rotation={[0, Math.PI, 0]}>
         <planeGeometry args={[1.04, 0.34]} />
         <meshBasicMaterial map={grilleTex} toneMapped={false} />
       </mesh>
@@ -401,85 +402,84 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
     [grilleTex],
   );
 
+  const sideGlassX = 0.902;
+  const sideTilt = 0.118;
+
   return (
     <group>
       {/* extruded parabolic body shell */}
       <mesh geometry={bodyGeo} material={main} castShadow receiveShadow />
 
       {/* =============================== REAR =============================== */}
-      {/* sloped rear glass */}
-      <mesh position={[0, 1.616, 1.911]} rotation={[-1.21, 0, 0]} material={carGlass}>
-        <planeGeometry args={[1.42, 0.8]} />
+      {/* rear window frame (dark seal) + rear glass conforming to the tailgate slope */}
+      <mesh geometry={glassGeos.rearFrame} material={blackGloss} />
+      <mesh geometry={glassGeos.rear} material={glass} />
+      {/* rear wiper (lies on the glass plane) */}
+      <mesh position={[0.08, 1.585, 2.16]} rotation={[-1.214, 0, 0.06]} material={darkMat}>
+        <boxGeometry args={[0.5, 0.03, 0.032]} />
       </mesh>
-      {/* rear wiper */}
-      <mesh position={[0.02, 1.47, 2.29]} rotation={[0, 0, 0.14]} material={darkMat}>
-        <boxGeometry args={[0.48, 0.03, 0.035]} />
-      </mesh>
-      <mesh position={[-0.2, 1.45, 2.31]} rotation={[Math.PI / 2, 0, 0]} material={darkMat}>
-        <cylinderGeometry args={[0.04, 0.04, 0.05, 8]} />
+      <mesh position={[-0.15, 1.53, 2.24]} rotation={[Math.PI / 2, 0, 0]} material={darkMat}>
+        <cylinderGeometry args={[0.035, 0.035, 0.05, 8]} />
       </mesh>
       {/* roof spoiler + thin high-mount brake light */}
-      <RoundBox size={[1.5, 0.07, 0.36]} pos={[0, 1.75, 1.66]} mat={main} radius={0.03} shadow />
-      <mesh position={[0, 1.725, 1.86]} material={brakeMat}>
-        <boxGeometry args={[0.42, 0.028, 0.03]} />
+      <RoundBox size={[1.42, 0.065, 0.32]} pos={[0, 1.80, 1.70]} mat={main} radius={0.03} shadow />
+      <mesh position={[0, 1.79, 1.865]} material={brakeMat}>
+        <boxGeometry args={[0.46, 0.028, 0.03]} />
       </mesh>
       {/* shark fin antenna + silver roof rails */}
-      <mesh position={[0, 1.96, 0.9]} scale={[0.5, 1, 1.7]} material={main}>
-        <coneGeometry args={[0.085, 0.24, 4]} />
+      <mesh position={[0, 1.90, 0.82]} scale={[0.55, 1, 1.7]} material={main}>
+        <coneGeometry args={[0.07, 0.2, 4]} />
       </mesh>
       {[1, -1].map((side) => (
-        <Box key={side} size={[0.05, 0.05, 1.9]} pos={[side * 0.66, 1.905, -0.15]} rot={[-0.01, 0, 0]} mat={trim} />
+        <group key={side}>
+          <Box size={[0.04, 0.04, 1.66]} pos={[side * 0.6, 1.874, -0.2]} mat={trim} />
+          <Box size={[0.03, 0.05, 0.09]} pos={[side * 0.6, 1.85, -0.85]} mat={darkMat} />
+          <Box size={[0.03, 0.05, 0.09]} pos={[side * 0.6, 1.85, 0.42]} mat={darkMat} />
+        </group>
       ))}
-      {/* signature two-line tail lamps — two thin red LED bars each side, wrapping the corners */}
+      {/* signature two-line tail lamps — two thin red LED bars per side + corner wrap */}
       {[1, -1].map((side) => (
         <group key={side}>
-          <mesh position={[side * 0.64, 1.16, 2.452]} rotation={[0.35, 0, 0]} material={brakeMat}>
-            <boxGeometry args={[0.66, 0.05, 0.035]} />
+          <mesh position={[side * 0.56, 1.16, 2.548]} material={brakeMat}>
+            <boxGeometry args={[0.64, 0.055, 0.04]} />
           </mesh>
-          <mesh position={[side * 0.64, 1.05, 2.492]} rotation={[0.35, 0, 0]} material={brakeMat}>
-            <boxGeometry args={[0.66, 0.05, 0.035]} />
-          </mesh>
-          {/* corner wrap onto the fender */}
-          <mesh position={[side * 0.954, 1.16, 2.4]} material={brakeMat}>
-            <boxGeometry args={[0.035, 0.05, 0.14]} />
-          </mesh>
-          <mesh position={[side * 0.954, 1.05, 2.43]} material={brakeMat}>
-            <boxGeometry args={[0.035, 0.05, 0.14]} />
+          <mesh position={[side * 0.56, 1.065, 2.552]} material={brakeMat}>
+            <boxGeometry args={[0.64, 0.055, 0.04]} />
           </mesh>
           {/* lit housing behind the bars */}
-          <mesh position={[side * 0.64, 1.105, 2.475]} rotation={[0.35, 0, 0]} material={paint("#3b0d0d", { roughness: 0.4 })}>
-            <boxGeometry args={[0.72, 0.21, 0.03]} />
+          <mesh position={[side * 0.56, 1.112, 2.53]} material={paint("#3b0d0d", { roughness: 0.4 })}>
+            <boxGeometry args={[0.72, 0.22, 0.05]} />
           </mesh>
           {/* brake glow bloom */}
-          <mesh position={[side * 0.64, 1.105, 2.515]} rotation={[0.35, 0, 0]} material={brakeGlowMat}>
+          <mesh position={[side * 0.56, 1.112, 2.572]} material={brakeGlowMat}>
             <planeGeometry args={[0.86, 0.32]} />
           </mesh>
           {/* horizontal chrome tailgate trim */}
-          <Box size={[0.56, 0.03, 0.025]} pos={[side * 0.5, 0.86, 2.512]} mat={chromeMat} />
+          <Box size={[0.5, 0.03, 0.025]} pos={[side * 0.52, 0.86, 2.562]} mat={chromeMat} />
         </group>
       ))}
       {/* thin center reflector strip linking both lamps */}
-      <mesh position={[0, 1.05, 2.5]} material={brakeMat}>
-        <boxGeometry args={[0.78, 0.025, 0.02]} />
+      <mesh position={[0, 1.065, 2.558]} material={brakeMat}>
+        <boxGeometry args={[0.5, 0.028, 0.03]} />
       </mesh>
-      {/* GENESIS lettering */}
-      <mesh position={[0, 1.3, 2.392]} rotation={[0.55, 0, 0]}>
-        <planeGeometry args={[0.94, 0.115]} />
+      {/* GENESIS lettering on the upper tailgate */}
+      <mesh position={[0, 1.35, 2.43]} rotation={[-0.7, 0, 0]}>
+        <planeGeometry args={[0.86, 0.105]} />
         <meshBasicMaterial map={nameTex} transparent depthWrite={false} toneMapped={false} />
       </mesh>
       {/* GV80 plate */}
-      <mesh position={[0, 0.94, 2.512]} rotation={[0.08, 0, 0]}>
+      <mesh position={[0, 0.93, 2.565]} rotation={[0.06, 0, 0]}>
         <planeGeometry args={[0.56, 0.145]} />
         <meshBasicMaterial map={plateTex} toneMapped={false} />
       </mesh>
       {/* black glossy rear diffuser with fins */}
-      <Box size={[1.5, 0.2, 0.14]} pos={[0, 0.42, 2.49]} mat={blackGloss} />
+      <Box size={[1.5, 0.2, 0.14]} pos={[0, 0.42, 2.53]} mat={blackGloss} />
       {[-0.36, 0, 0.36].map((x) => (
-        <Box key={x} size={[0.04, 0.2, 0.16]} pos={[x, 0.4, 2.51]} mat={blackGloss} />
+        <Box key={x} size={[0.04, 0.2, 0.16]} pos={[x, 0.4, 2.55]} mat={blackGloss} />
       ))}
       {/* dual pentagonal chrome exhaust tips */}
       {[1, -1].map((side) => (
-        <group key={side} position={[side * 0.62, 0.46, 2.54]}>
+        <group key={side} position={[side * 0.62, 0.46, 2.58]}>
           <mesh rotation={[Math.PI / 2, 0, 0]} material={chromeMat}>
             <cylinderGeometry args={[0.1, 0.1, 0.16, 5]} />
           </mesh>
@@ -488,66 +488,62 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
           </mesh>
         </group>
       ))}
-      <Box size={[1.62, 0.04, 0.05]} pos={[0, 0.68, 2.52]} mat={chromeMat} />
+      <Box size={[1.6, 0.04, 0.05]} pos={[0, 0.69, 2.555]} mat={chromeMat} />
 
       {/* =============================== SIDE =============================== */}
-      {/* greenhouse glass (front + rear door) */}
       {[1, -1].map((side) => (
         <group key={side}>
-          <mesh position={[side * 0.912, 1.5, -0.44]} material={carGlass}>
-            <boxGeometry args={[0.03, 0.46, 0.9]} />
+          {/* front + rear door glass (flush boxes on the tapered greenhouse) */}
+          <mesh position={[side * sideGlassX, 1.49, -0.44]} rotation={[0, 0, side * sideTilt]} material={glass}>
+            <boxGeometry args={[0.024, 0.36, 0.84]} />
           </mesh>
-          <mesh position={[side * 0.912, 1.5, 0.5]} material={carGlass}>
-            <boxGeometry args={[0.03, 0.44, 0.9]} />
+          <mesh position={[side * sideGlassX, 1.49, 0.435]} rotation={[0, 0, side * sideTilt]} material={glass}>
+            <boxGeometry args={[0.024, 0.36, 0.85]} />
           </mesh>
-          {/* quarter glass triangle */}
-          <mesh
-            geometry={side > 0 ? quarterGeos.right : quarterGeos.left}
-            material={carGlass}
-            position={[side * 0.908, 0, 0]}
-            rotation={[0, 0, side * 0.12]}
-          />
+          {/* quarter glass triangle (D-pillar) — flush quad, no clipping */}
+          <mesh geometry={side > 0 ? glassGeos.quarterR : glassGeos.quarterL} material={glass} />
           {/* chrome beltline */}
-          <Box size={[0.03, 0.035, 2.35]} pos={[side * 0.93, 1.235, 0.0]} mat={chromeMat} />
-          {/* D-pillar chrome quarter-glass line */}
-          <Box size={[0.035, 0.44, 0.045]} pos={[side * 0.91, 1.47, 1.66]} rot={[-0.44, 0, 0]} mat={chromeMat} />
+          <Box size={[0.024, 0.032, 2.58]} pos={[side * (gv80HalfWidth(1.3) + 0.007), 1.3, 0.3]} mat={chromeMat} />
+          {/* D-pillar chrome line */}
+          <Box size={[0.024, 0.36, 0.03]} pos={[side * 0.886, 1.49, 1.56]} rot={[-0.34, 0, 0]} mat={trim} />
           {/* B/C pillars */}
-          <Box size={[0.035, 0.46, 0.07]} pos={[side * 0.905, 1.5, 0.03]} mat={blackGloss} />
-          <Box size={[0.035, 0.44, 0.09]} pos={[side * 0.905, 1.5, 0.98]} mat={blackGloss} />
+          <Box size={[0.028, 0.38, 0.055]} pos={[side * sideGlassX, 1.49, -0.015]} rot={[0, 0, side * sideTilt]} mat={blackGloss} />
+          <Box size={[0.028, 0.38, 0.05]} pos={[side * sideGlassX, 1.49, 0.875]} rot={[0, 0, side * sideTilt]} mat={blackGloss} />
           {/* side mirrors */}
-          <Box size={[0.2, 0.12, 0.15]} pos={[side * 1.07, 1.29, -0.78]} mat={main} />
-          <Box size={[0.16, 0.06, 0.1]} pos={[side * 0.97, 1.25, -0.78]} mat={darkMat} />
-          <Box size={[0.03, 0.1, 0.12]} pos={[side * 1.17, 1.29, -0.78]} mat={chromeMat} />
+          <Box size={[0.2, 0.11, 0.14]} pos={[side * 1.03, 1.3, -0.8]} mat={main} />
+          <Box size={[0.12, 0.05, 0.08]} pos={[side * 0.94, 1.26, -0.8]} mat={darkMat} />
+          <Box size={[0.14, 0.08, 0.015]} pos={[side * 1.03, 1.3, -0.73]} mat={blackGloss} />
           {/* door handles */}
-          <Box size={[0.035, 0.045, 0.22]} pos={[side * 0.952, 1.12, -0.38]} mat={trim} />
-          <Box size={[0.035, 0.045, 0.22]} pos={[side * 0.952, 1.12, 0.62]} mat={trim} />
+          <Box size={[0.03, 0.04, 0.2]} pos={[side * 0.948, 1.14, -0.42]} mat={trim} />
+          <Box size={[0.03, 0.04, 0.2]} pos={[side * 0.948, 1.14, 0.56]} mat={trim} />
           {/* door seam lines */}
-          <Box size={[0.02, 0.44, 0.018]} pos={[side * 0.953, 0.76, -0.06]} mat={blackGloss} />
-          <Box size={[0.02, 0.44, 0.018]} pos={[side * 0.953, 0.76, 0.98]} mat={blackGloss} />
+          <Box size={[0.015, 0.62, 0.02]} pos={[side * 0.955, 0.86, -0.02]} mat={blackGloss} />
+          <Box size={[0.015, 0.62, 0.02]} pos={[side * 0.955, 0.86, 0.86]} mat={blackGloss} />
           {/* lower chrome side molding */}
-          <Box size={[0.03, 0.055, 2.9]} pos={[side * 0.966, 0.54, 0.02]} mat={chromeMat} />
+          <Box size={[0.02, 0.05, 2.9]} pos={[side * 0.957, 0.54, 0.02]} mat={chromeMat} />
           {/* front fender twin side turn-signal garnish */}
-          <Box size={[0.03, 0.035, 0.26]} pos={[side * 0.962, 1.0, -0.86]} mat={chromeMat} />
-          <Box size={[0.03, 0.035, 0.26]} pos={[side * 0.962, 0.93, -0.86]} mat={chromeMat} />
+          <Box size={[0.02, 0.03, 0.24]} pos={[side * 0.957, 1.0, -0.95]} mat={chromeMat} />
+          <Box size={[0.02, 0.03, 0.24]} pos={[side * 0.957, 0.93, -0.95]} mat={trim} />
           {/* wheel arch flares (body color + dark inner lip) */}
           {[-1.48, 1.42].map((wz) => (
-            <group key={wz} position={[side * 0.95, 0.44, wz]}>
+            <group key={wz} position={[side * 0.94, 0.46, wz]}>
               <mesh rotation={[0, Math.PI / 2, 0]} material={main} castShadow>
-                <torusGeometry args={[0.53, 0.075, 8, 18, Math.PI]} />
+                <torusGeometry args={[0.52, 0.055, 8, 20, Math.PI]} />
               </mesh>
-              <mesh position={[side * 0.03, 0, 0]} rotation={[0, Math.PI / 2, 0]} material={blackGloss}>
-                <torusGeometry args={[0.49, 0.055, 8, 18, Math.PI]} />
+              <mesh position={[side * 0.018, 0, 0]} rotation={[0, Math.PI / 2, 0]} material={blackGloss}>
+                <torusGeometry args={[0.485, 0.042, 8, 20, Math.PI]} />
               </mesh>
             </group>
           ))}
           {/* rocker cladding */}
-          <Box size={[0.05, 0.12, 2.3]} pos={[side * 0.955, 0.36, 0]} mat={blackGloss} />
+          <Box size={[0.035, 0.13, 2.4]} pos={[side * 0.958, 0.38, 0.02]} mat={blackGloss} />
         </group>
       ))}
-      {/* windshield glass on the raked A-pillar */}
-      <mesh position={[0, 1.534, -0.751]} rotation={[-2.31, 0, 0]} material={carGlass}>
-        <planeGeometry args={[1.42, 0.8]} />
-      </mesh>
+
+      {/* windshield glass + frame on the raked A-pillar slope */}
+      <mesh geometry={glassGeos.frontFrame} material={blackGloss} />
+      <mesh geometry={glassGeos.front} material={glass} />
+
       {/* wheels: large 5-spoke gunmetal */}
       <Gv80Wheel x={0.88} z={-1.48} onWheel={onWheel} index={0} />
       <Gv80Wheel x={-0.88} z={-1.48} onWheel={onWheel} index={1} />
@@ -556,41 +552,41 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
 
       {/* =============================== FRONT ============================== */}
       {/* crest shield grille with diamond lattice */}
-      <mesh position={[0, 0.785, -2.538]} rotation={[0, Math.PI, 0]} material={blackGloss}>
-        <planeGeometry args={[1.08, 0.38]} />
+      <mesh position={[0, 0.8, -2.566]} rotation={[0, Math.PI, 0]} material={blackGloss}>
+        <planeGeometry args={[1.1, 0.4]} />
       </mesh>
       {grilleMesh}
       {/* chrome grille surround */}
-      <Box size={[1.16, 0.05, 0.07]} pos={[0, 0.968, -2.5]} mat={chromeMat} />
-      <Box size={[1.06, 0.05, 0.07]} pos={[0, 0.6, -2.52]} mat={chromeMat} />
-      <Box size={[0.06, 0.4, 0.07]} pos={[0.56, 0.785, -2.52]} mat={chromeMat} />
-      <Box size={[0.06, 0.4, 0.07]} pos={[-0.56, 0.785, -2.52]} mat={chromeMat} />
+      <Box size={[1.18, 0.05, 0.06]} pos={[0, 0.985, -2.555]} mat={chromeMat} />
+      <Box size={[1.08, 0.05, 0.06]} pos={[0, 0.615, -2.565]} mat={chromeMat} />
+      <Box size={[0.06, 0.4, 0.06]} pos={[0.57, 0.8, -2.565]} mat={chromeMat} />
+      <Box size={[0.06, 0.4, 0.06]} pos={[-0.57, 0.8, -2.565]} mat={chromeMat} />
       {/* hood crest emblem */}
-      <mesh position={[0, 1.05, -2.3]} rotation={[-1.25, 0, 0]} material={chromeMat}>
-        <cylinderGeometry args={[0.05, 0.05, 0.02, 4]} />
+      <mesh position={[0, 1.13, -2.24]} rotation={[-1.25, 0, 0]} material={chromeMat}>
+        <cylinderGeometry args={[0.045, 0.045, 0.02, 4]} />
       </mesh>
       {/* two-line head lamps */}
       {[1, -1].map((side) => (
         <group key={side}>
-          <mesh position={[side * 0.77, 0.965, -2.425]} rotation={[0, Math.PI, 0]} material={lampMat}>
-            <planeGeometry args={[0.44, 0.045]} />
+          <Box size={[0.5, 0.19, 0.04]} pos={[side * 0.75, 0.95, -2.552]} mat={blackGloss} />
+          <mesh position={[side * 0.75, 0.975, -2.577]} rotation={[0, Math.PI, 0]} material={lampMat}>
+            <planeGeometry args={[0.42, 0.045]} />
           </mesh>
-          <mesh position={[side * 0.77, 0.915, -2.488]} rotation={[0, Math.PI, 0]} material={lampMat}>
-            <planeGeometry args={[0.44, 0.04]} />
+          <mesh position={[side * 0.75, 0.925, -2.579]} rotation={[0, Math.PI, 0]} material={lampMat}>
+            <planeGeometry args={[0.42, 0.04]} />
           </mesh>
-          <mesh position={[side * 0.957, 0.965, -2.31]} rotation={[0, side > 0 ? -Math.PI / 2 : Math.PI / 2, 0]} material={lampMat}>
-            <planeGeometry args={[0.2, 0.045]} />
+          <mesh position={[side * 0.958, 0.975, -2.36]} rotation={[0, side > 0 ? -Math.PI / 2 : Math.PI / 2, 0]} material={lampMat}>
+            <planeGeometry args={[0.18, 0.045]} />
           </mesh>
-          <Box size={[0.52, 0.2, 0.05]} pos={[side * 0.77, 0.94, -2.385]} mat={blackGloss} rot={[0.6, 0, 0]} />
         </group>
       ))}
       {/* lower air intakes + chrome lip */}
-      <Box size={[0.36, 0.22, 0.06]} pos={[0.72, 0.48, -2.47]} mat={blackGloss} />
-      <Box size={[0.36, 0.22, 0.06]} pos={[-0.72, 0.48, -2.47]} mat={blackGloss} />
-      <Box size={[1.7, 0.05, 0.07]} pos={[0, 0.36, -2.43]} mat={chromeMat} />
+      <Box size={[0.36, 0.22, 0.05]} pos={[0.72, 0.49, -2.535]} mat={blackGloss} />
+      <Box size={[0.36, 0.22, 0.05]} pos={[-0.72, 0.49, -2.535]} mat={blackGloss} />
+      <Box size={[1.72, 0.05, 0.06]} pos={[0, 0.37, -2.495]} mat={chromeMat} />
       {/* hood crease lines */}
-      <Box size={[0.03, 0.02, 0.9]} pos={[0.42, 1.125, -1.8]} rot={[0.123, 0, 0]} mat={trim} />
-      <Box size={[0.03, 0.02, 0.9]} pos={[-0.42, 1.125, -1.8]} rot={[0.123, 0, 0]} mat={trim} />
+      <Box size={[0.025, 0.015, 0.86]} pos={[0.4, 1.13, -1.78]} rot={[-0.184, 0, 0]} mat={trim} />
+      <Box size={[0.025, 0.015, 0.86]} pos={[-0.4, 1.13, -1.78]} rot={[-0.184, 0, 0]} mat={trim} />
     </group>
   );
 }
@@ -762,7 +758,7 @@ export function HeroVehicle({
   else if (vehicleId === "monster") inner = <MonsterModel body={body} accent={accent} onWheel={onWheel} />;
   else inner = <Gv80Model body={body} accent={accent} onWheel={onWheel} />;
   return (
-    <Inkify key={vehicleId} weight={1.15}>
+    <Inkify key={vehicleId} weight={1.15} minRadius={0.26}>
       {inner}
     </Inkify>
   );
@@ -840,14 +836,14 @@ export function TankModel({ barrelRef }: { barrelRef?: React.Ref<THREE.Group> })
 
 export function TankPickupModel() {
   return (
-    <Inkify weight={1.3}>
+    <>
       <group scale={0.42}>
         <TankModel />
       </group>
       <sprite scale={[3.2, 3.2, 1]}>
         <spriteMaterial map={softGlowTexture()} color="#ffe14a" transparent opacity={0.45} blending={THREE.AdditiveBlending} depthWrite={false} />
       </sprite>
-    </Inkify>
+    </>
   );
 }
 
@@ -878,14 +874,14 @@ export function SportTransformedModel() {
 
 export function SportPickupModel() {
   return (
-    <Inkify weight={1.35}>
+    <>
       <group scale={0.4} position={[0, 0.14, 0]}>
         <SportModel body="#10e3ff" accent="#fff23a" />
       </group>
       <sprite scale={[3.2, 3.2, 1]}>
         <spriteMaterial map={softGlowTexture()} color="#39e6ff" transparent opacity={0.5} blending={THREE.AdditiveBlending} depthWrite={false} />
       </sprite>
-    </Inkify>
+    </>
   );
 }
 
@@ -980,9 +976,9 @@ export function RampModel({ roll = false }: { roll?: boolean }) {
     </group>
   );
   return (
-    <Inkify weight={1.05}>
+    <>
       {inner}
-    </Inkify>
+    </>
   );
 }
 
@@ -991,12 +987,12 @@ export function RampModel({ roll = false }: { roll?: boolean }) {
 /* ------------------------------------------------------------------ */
 
 function TrafficSedan({ body, accent, onWheel }: { body: string; accent: string; onWheel?: WheelCollector }) {
-  const main = paint(body, { roughness: 0.34, metalness: 0.4 });
+  const main = paint(body, { roughness: 0.42, metalness: 0.2 });
   const trim = paint(accent, { roughness: 0.5, metalness: 0.2 });
   return (
     <group>
-      <RoundBox size={[1.86, 0.52, 4.1]} pos={[0, 0.64, 0]} mat={main} radius={0.2} shadow />
-      <RoundBox size={[1.68, 0.48, 2.05]} pos={[0, 1.1, 0.2]} mat={main} radius={0.18} />
+      <RoundBox size={[1.86, 0.52, 4.1]} pos={[0, 0.64, 0]} mat={main} radius={0.16} />
+      <RoundBox size={[1.68, 0.48, 2.05]} pos={[0, 1.1, 0.2]} mat={main} radius={0.14} />
       <Box size={[1.46, 0.4, 0.07]} pos={[0, 1.12, -0.84]} rot={[0.44, 0, 0]} mat={carGlass} />
       <Box size={[1.44, 0.36, 0.07]} pos={[0, 1.12, 1.24]} rot={[-0.28, 0, 0]} mat={carGlass} />
       <Box size={[0.05, 0.3, 1.7]} pos={[0.84, 1.14, 0.2]} mat={carGlass} />
@@ -1043,7 +1039,7 @@ function PoliceCar({ onWheel, ambulance = false }: { onWheel?: WheelCollector; a
     const red = paint("#e5322c", { roughness: 0.45, metalness: 0.15 });
     return (
       <group>
-        <RoundBox size={[2.0, 1.25, 4.35]} pos={[0, 1.0, 0.15]} mat={white} radius={0.24} shadow />
+        <RoundBox size={[2.0, 1.25, 4.35]} pos={[0, 1.0, 0.15]} mat={white} radius={0.2} />
         <RoundBox size={[1.9, 0.5, 0.9]} pos={[0, 1.5, -1.7]} mat={white} radius={0.16} />
         <Box size={[1.62, 0.5, 0.07]} pos={[0, 1.45, -1.5]} rot={[0.4, 0, 0]} mat={carGlass} />
         <Box size={[0.05, 0.4, 0.9]} pos={[0.95, 1.45, -1.2]} mat={carGlass} />
@@ -1082,9 +1078,9 @@ function BigTruck({ body, accent, onWheel }: { body: string; accent: string; onW
   const frame = paint(accent, { roughness: 0.4, metalness: 0.3 });
   return (
     <group>
-      <Box size={[2.0, 0.32, 6.4]} pos={[0, 0.56, 0.1]} mat={darkMat} shadow />
+      <Box size={[2.0, 0.32, 6.4]} pos={[0, 0.56, 0.1]} mat={darkMat} />
       {/* cab */}
-      <RoundBox size={[2.04, 1.5, 1.75]} pos={[0, 1.4, -2.35]} mat={frame} radius={0.2} shadow />
+      <RoundBox size={[2.04, 1.5, 1.75]} pos={[0, 1.4, -2.35]} mat={frame} radius={0.16} />
       <Box size={[1.7, 0.6, 0.07]} pos={[0, 1.72, -3.22]} rot={[0.16, 0, 0]} mat={carGlass} />
       <Box size={[0.05, 0.5, 1.0]} pos={[1.03, 1.72, -2.45]} mat={carGlass} />
       <Box size={[0.05, 0.5, 1.0]} pos={[-1.03, 1.72, -2.45]} mat={carGlass} />
@@ -1092,7 +1088,7 @@ function BigTruck({ body, accent, onWheel }: { body: string; accent: string; onW
       <LampPlane pos={[0.72, 1.06, -3.25]} rot={[0, Math.PI, 0]} size={[0.32, 0.14]} />
       <LampPlane pos={[-0.72, 1.06, -3.25]} rot={[0, Math.PI, 0]} size={[0.32, 0.14]} />
       {/* cargo container */}
-      <RoundBox size={[2.34, 1.95, 4.5]} pos={[0, 1.72, 1.05]} mat={cargo} radius={0.12} shadow />
+      <RoundBox size={[2.34, 1.95, 4.5]} pos={[0, 1.72, 1.05]} mat={cargo} radius={0.1} />
       <Box size={[2.36, 0.16, 4.5]} pos={[0, 2.72, 1.05]} mat={paint("#f4f6f8", { roughness: 0.5 })} />
       <Box size={[2.36, 0.3, 0.12]} pos={[0, 1.2, 3.31]} mat={paint("#f4f6f8", { roughness: 0.5 })} />
       <Box size={[0.08, 1.8, 0.12]} pos={[0, 1.72, 3.32]} mat={darkMat} />
@@ -1108,7 +1104,7 @@ function BigTruck({ body, accent, onWheel }: { body: string; accent: string; onW
   );
 }
 
-export const TRAFFIC_COLORS = ["#e63946", "#2f7df6", "#ff8c1a", "#27c7a5", "#f2f4f7", "#8b5cf6", "#ffd21a", "#ff5aa8"];
+export const TRAFFIC_COLORS = ["#d95863", "#4a86d8", "#f0954a", "#3fb39a", "#e8ecf1", "#8f7ad1", "#f2c94c", "#e08ab0"];
 
 export function TrafficVehicle({
   kind,
@@ -1130,9 +1126,9 @@ export function TrafficVehicle({
     inner = kind === "sport" ? <SportModel body={body} accent="#ffffff" onWheel={onWheel} /> : <TrafficSedan body={body} accent={body} onWheel={onWheel} />;
   }
   return (
-    <Inkify key={kind} weight={1.1}>
+    <>
       {inner}
-    </Inkify>
+    </>
   );
 }
 
@@ -1213,7 +1209,7 @@ function stripeTexture() {
 export function CoinModel() {
   const gold = paint("#ffcf1a", { roughness: 0.25, metalness: 0.8, emissive: "#ff9d00", emissiveIntensity: 0.45 });
   return (
-    <Inkify weight={1.25}>
+    <>
       <group>
         <mesh rotation={[Math.PI / 2, 0, 0]} material={gold} castShadow>
           <cylinderGeometry args={[0.46, 0.46, 0.12, 18]} />
@@ -1228,7 +1224,7 @@ export function CoinModel() {
           <circleGeometry args={[0.22, 12]} />
         </mesh>
       </group>
-    </Inkify>
+    </>
   );
 }
 
@@ -1237,7 +1233,7 @@ export function FuelModel() {
   const white = paint("#f8f9fb", { roughness: 0.5 });
   const cap = paint("#ffd21a", { roughness: 0.4 });
   return (
-    <Inkify weight={1.25}>
+    <>
       <group>
         <RoundBox size={[0.62, 0.78, 0.32]} pos={[0, 0.42, 0]} mat={red} radius={0.08} shadow />
         <Box size={[0.14, 0.12, 0.18]} pos={[0, 0.86, 0.02]} mat={cap} />
@@ -1247,7 +1243,7 @@ export function FuelModel() {
         <Box size={[0.24, 0.08, 0.025]} pos={[0, 0.46, 0.175]} mat={red} />
         <Box size={[0.08, 0.24, 0.025]} pos={[0, 0.46, 0.175]} mat={red} />
       </group>
-    </Inkify>
+    </>
   );
 }
 
@@ -1262,16 +1258,16 @@ export function BoxModel() {
     [],
   );
   return (
-    <Inkify weight={1.25}>
+    <>
       <RoundedBox args={[0.92, 0.92, 0.92]} radius={0.14} smoothness={2} material={mat} castShadow />
-    </Inkify>
+    </>
   );
 }
 
 export function BarrierModel() {
   const stripeMat = useMemo(() => toonMaterial({ map: stripeTexture() }), []);
   return (
-    <Inkify weight={1.15}>
+    <>
       <group>
         <Box size={[2.0, 0.34, 0.12]} pos={[0, 0.86, 0]} mat={stripeMat} shadow />
         <Box size={[2.0, 0.26, 0.1]} pos={[0, 0.42, 0]} mat={stripeMat} />
@@ -1284,7 +1280,7 @@ export function BarrierModel() {
           <sphereGeometry args={[0.11, 10, 8]} />
         </mesh>
       </group>
-    </Inkify>
+    </>
   );
 }
 
@@ -1366,19 +1362,19 @@ export function PalmTree({ scale = 1, tone = 0 }: { scale?: number; tone?: numbe
   const leafA = paint(tone % 3 === 0 ? "#3fae4a" : tone % 3 === 1 ? "#35a05a" : "#4cb84b", { roughness: 0.8, flatShading: true });
   const leafB = paint("#2b8a3e", { roughness: 0.85, flatShading: true });
   const leaves = useMemo(() => {
-    return Array.from({ length: 7 }, (_, i) => ({
-      angle: (i / 7) * Math.PI * 2,
+    return Array.from({ length: 5 }, (_, i) => ({
+      angle: (i / 5) * Math.PI * 2,
       droop: -Math.PI / 2 - (0.28 + (i % 2) * 0.16),
-      len: 2.5 + (i % 3) * 0.25,
+      len: 2.7 + (i % 3) * 0.25,
     }));
   }, []);
   return (
-    <Inkify weight={1.05}>
+    <>
       <group scale={scale}>
-        <mesh position={[0, 1.3, 0]} rotation={[0.05, 0, 0.08]} material={trunkMat} castShadow>
+        <mesh position={[0, 1.3, 0]} rotation={[0.05, 0, 0.08]} material={trunkMat}>
         <cylinderGeometry args={[0.17, 0.26, 2.6, 7]} />
       </mesh>
-      <mesh position={[0.12, 3.5, 0]} rotation={[0, 0, -0.12]} material={trunkMat} castShadow>
+      <mesh position={[0.12, 3.5, 0]} rotation={[0, 0, -0.12]} material={trunkMat}>
         <cylinderGeometry args={[0.13, 0.18, 2.2, 7]} />
       </mesh>
       <mesh position={[0.3, 5.2, 0]} rotation={[0, 0, -0.22]} material={trunkMat}>
@@ -1397,15 +1393,12 @@ export function PalmTree({ scale = 1, tone = 0 }: { scale?: number; tone?: numbe
             </mesh>
           </group>
         ))}
-        <mesh position={[0.1, -0.15, 0.05]} material={paint("#6b4a2a", { roughness: 0.9 })}>
-          <sphereGeometry args={[0.2, 8, 6]} />
-        </mesh>
-        <mesh position={[-0.14, -0.2, 0.08]} material={paint("#6b4a2a", { roughness: 0.9 })}>
-          <sphereGeometry args={[0.18, 8, 6]} />
+        <mesh position={[0, -0.18, 0.06]} scale={[1.2, 0.9, 1]} material={paint("#6b4a2a", { roughness: 0.9 })}>
+          <sphereGeometry args={[0.19, 6, 5]} />
         </mesh>
       </group>
       </group>
-    </Inkify>
+    </>
   );
 }
 
@@ -1420,9 +1413,9 @@ export function StreetLamp({
 }) {
   const poleMat = paint("#7d8894", { roughness: 0.45, metalness: 0.6 });
   return (
-    <Inkify weight={1.1}>
+    <>
       <group scale={[side, 1, 1]}>
-        <mesh position={[0, 2.7, 0]} material={poleMat} castShadow>
+        <mesh position={[0, 2.7, 0]} material={poleMat}>
         <cylinderGeometry args={[0.08, 0.12, 5.4, 8]} />
       </mesh>
       <mesh position={[0.9, 5.35, 0]} rotation={[0, 0, Math.PI / 2 - 0.12]} material={poleMat}>
@@ -1439,7 +1432,7 @@ export function StreetLamp({
         <cylinderGeometry args={[0.24, 0.3, 0.4, 8]} />
       </mesh>
       </group>
-    </Inkify>
+    </>
   );
 }
 
@@ -1447,12 +1440,12 @@ export function Parasol({ color }: { color: string }) {
   const pole = paint("#f4f1e8", { roughness: 0.6 });
   const cloth = paint(color, { roughness: 0.75, side: THREE.DoubleSide });
   return (
-    <Inkify weight={0.9}>
+    <>
       <group>
         <mesh position={[0, 1.2, 0]} material={pole}>
           <cylinderGeometry args={[0.04, 0.05, 2.4, 6]} />
         </mesh>
-        <mesh position={[0, 2.3, 0]} material={cloth} castShadow>
+        <mesh position={[0, 2.3, 0]} material={cloth}>
           <coneGeometry args={[1.5, 0.62, 10, 1, true]} />
         </mesh>
         <mesh position={[0, 2.28, 0]} rotation={[Math.PI, 0, 0]} material={cloth}>
@@ -1462,7 +1455,7 @@ export function Parasol({ color }: { color: string }) {
           <boxGeometry args={[0.7, 0.12, 1.7]} />
         </mesh>
       </group>
-    </Inkify>
+    </>
   );
 }
 
@@ -1471,16 +1464,16 @@ export function Parasol({ color }: { color: string }) {
 /* ------------------------------------------------------------------ */
 
 const SIGN_COLORS = [
-  ["#ff5a7a", "#ffe14a"],
-  ["#2fb7ff", "#ffffff"],
-  ["#ffb21a", "#7a3c00"],
-  ["#39d98a", "#ffffff"],
-  ["#b06bff", "#ffe14a"],
+  ["#e2677f", "#f0dd7a"],
+  ["#4a9bd8", "#f4f6f8"],
+  ["#e39a4a", "#6b3a10"],
+  ["#4bb98a", "#f4f6f8"],
+  ["#9a78d8", "#f0dd7a"],
 ];
 
 export function ShopBuilding({ variant }: { variant: number }) {
   const palette = SIGN_COLORS[variant % SIGN_COLORS.length] ?? SIGN_COLORS[0];
-  const wallColors = ["#fff3dc", "#ffe2c4", "#e8f4ff", "#e9ffe8", "#fff0f5"];
+  const wallColors = ["#f6ecda", "#f8e6d4", "#e6f0f8", "#e8f4e8", "#f6e9ee"];
   const wall = paint(wallColors[variant % wallColors.length] ?? "#fff3dc", { roughness: 0.85 });
   const roof = paint(palette[0], { roughness: 0.7 });
   const frame = paint("#3a3330", { roughness: 0.7 });
@@ -1489,11 +1482,11 @@ export function ShopBuilding({ variant }: { variant: number }) {
   const awningB = paint("#ffffff", { roughness: 0.75 });
   const wide = 4.6 + (variant % 3) * 1.1;
   const height = 3.4 + (variant % 2) * 0.9;
-  const awningStripes = 7;
+  const awningStripes = 4;
   return (
-    <Inkify weight={0.85}>
+    <>
       <group>
-        <mesh position={[0, height / 2, 0]} material={wall} castShadow receiveShadow>
+        <mesh position={[0, height / 2, 0]} material={wall}>
         <boxGeometry args={[wide, height, 4.2]} />
       </mesh>
       {/* roof fascia */}
@@ -1548,7 +1541,7 @@ export function ShopBuilding({ variant }: { variant: number }) {
         <boxGeometry args={[0.4, 0.55, 0.9]} />
       </mesh>
       </group>
-    </Inkify>
+    </>
   );
 }
 
@@ -1633,9 +1626,9 @@ export function HotelBuilding({ variant }: { variant: number }) {
   const height = 15 + (variant % 3) * 4;
   const roof = paint(variant % 2 === 0 ? "#e6edf5" : "#ffe9e0", { roughness: 0.7 });
   return (
-    <Inkify weight={0.8}>
+    <>
       <group>
-        <mesh position={[0, height / 2, 0]} material={mats} castShadow>
+        <mesh position={[0, height / 2, 0]} material={mats}>
         <boxGeometry args={[width, height, 5.2]} />
       </mesh>
       <mesh position={[0, height + 0.35, 0]} material={roof}>
@@ -1666,7 +1659,7 @@ export function HotelBuilding({ variant }: { variant: number }) {
       </mesh>
       {/* pool or garden side */}
       </group>
-    </Inkify>
+    </>
   );
 }
 
@@ -1721,12 +1714,12 @@ export function ArchGate({ span, night }: { span: number; night: number }) {
   });
   const half = span / 2;
   return (
-    <Inkify weight={0.9}>
+    <>
       <group>
         {[-1, 1].map((side) => (
         <group key={side} position={[side * half, 0, 0]}>
           {Array.from({ length: 5 }, (_, i) => (
-            <mesh key={i} position={[0, 0.75 + i * 1.3, 0]} material={i % 2 === 0 ? red : white} castShadow>
+            <mesh key={i} position={[0, 0.75 + i * 1.3, 0]} material={i % 2 === 0 ? red : white}>
               <boxGeometry args={[0.95, 1.3, 0.95]} />
             </mesh>
           ))}
@@ -1735,7 +1728,7 @@ export function ArchGate({ span, night }: { span: number; night: number }) {
           </mesh>
         </group>
       ))}
-      <mesh position={[0, 6.5, 0]} material={beam} castShadow>
+      <mesh position={[0, 6.5, 0]} material={beam}>
         <boxGeometry args={[span + 1.6, 1.15, 0.8]} />
       </mesh>
       <mesh position={[0, 6.5, 0.42]} material={checkerMat}>
@@ -1793,7 +1786,7 @@ export function ArchGate({ span, night }: { span: number; night: number }) {
         />
       </sprite>
       </group>
-    </Inkify>
+    </>
   );
 }
 
@@ -1808,12 +1801,12 @@ export function BlobShadow({ radius = 1.2, length = 2.3, opacity = 0.65 }: { rad
 export function CloudPuff({ seed, tint }: { seed: number; tint: THREE.Material }) {
   const blobs = useMemo(() => {
     const arr: { x: number; y: number; z: number; s: number }[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       arr.push({
-        x: (i - 2) * 3.4 + Math.sin(seed + i) * 1.2,
-        y: Math.sin(seed * 2 + i) * 1.1,
-        z: Math.sin(seed * 3 + i * 2) * 1.6,
-        s: 2.2 + ((seed * 7 + i * 3) % 5) * 0.42,
+        x: (i - 1.5) * 4.0 + Math.sin(seed + i) * 1.2,
+        y: Math.sin(seed * 2 + i) * 1.0,
+        z: Math.sin(seed * 3 + i * 2) * 1.4,
+        s: 2.4 + ((seed * 7 + i * 3) % 5) * 0.42,
       });
     }
     return arr;
@@ -1822,7 +1815,7 @@ export function CloudPuff({ seed, tint }: { seed: number; tint: THREE.Material }
     <group>
       {blobs.map((b, i) => (
         <mesh key={i} position={[b.x, b.y, b.z]} scale={[b.s * 1.35, b.s * 0.75, b.s]} material={tint}>
-          <sphereGeometry args={[1, 9, 7]} />
+          <sphereGeometry args={[1, 7, 5]} />
         </mesh>
       ))}
     </group>

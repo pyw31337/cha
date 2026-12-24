@@ -174,10 +174,15 @@ function PlayerCar() {
       }
     }
 
-    const wreckSpin = sim.wreck > 0 ? (1 - sim.wreck / 0.72) * Math.PI * 2 : 0;
-    const hop = sim.wreck > 0 ? Math.sin(Math.min(1, 1 - sim.wreck / 0.72) * Math.PI) * 0.9 : 0;
-    g.position.set(cx + sim.x, cy + sim.y + hop, 0);
-    g.rotation.set(rx, roadYaw(s) + sim.steerYaw + ry, sim.roll + rz + (sim.stunt ? 0 : wreckSpin * (sim.roll >= 0 ? 1 : -1)));
+    /* crash feedback: the car never rolls on impact — only a small bonnet nod
+       (pitch) and a brief lateral/vertical shudder for the 0.5s stagger */
+    const shakeAmt = Math.max(0, sim.crashShake / 0.5);
+    const jx = shakeAmt > 0 ? Math.sin(t * 71) * 0.045 * shakeAmt : 0;
+    const jz = shakeAmt > 0 ? Math.sin(t * 59 + 1.3) * 0.035 * shakeAmt : 0;
+    const jy = shakeAmt > 0 ? Math.abs(Math.sin(t * 47)) * 0.07 * shakeAmt : 0;
+    const nodPitch = -sim.nod * 0.085;
+    g.position.set(cx + sim.x + jx, cy + sim.y + jy, 0);
+    g.rotation.set(rx + nodPitch + jz, roadYaw(s) + sim.steerYaw + ry + jx * 0.6, sim.roll + rz);
 
     // squash & stretch (tank is heavier: smaller squash)
     const stretch = 1 + THREE.MathUtils.clamp(sim.vy * 0.012, -0.06, 0.09);
@@ -217,8 +222,8 @@ function PlayerCar() {
     if (ug) {
       ug.visible = evo4On;
       if (evo4On) {
-        underMat.color.set(sim.fever ? "#ff3b1a" : lvl >= 6 ? "#ffd23a" : "#39e6ff");
-        underMat.opacity = 0.36 + Math.sin(t * 14) * 0.1 + (sim.fever ? 0.14 : 0);
+        underMat.color.set(sim.fever ? "#ff4a22" : lvl >= 6 ? "#ffd23a" : "#39e6ff");
+        underMat.opacity = 0.22 + Math.sin(t * 14) * 0.06 + (sim.fever ? 0.08 : 0);
       }
     }
     if (wingMat) {
@@ -250,7 +255,7 @@ function PlayerCar() {
         trailMat.color.set(
           sim.stunt ? "#39e6ff" : sportOn ? "#10e3ff" : sim.fever ? "#ff2f1a" : lvl >= 6 ? "#ffb21a" : "#ff9a2a",
         );
-        trailMat.opacity = (sportOn || sim.stunt ? 0.85 : sim.fever ? 0.85 : lvl >= 6 ? 0.8 : 0.7) + Math.sin(t * 31) * 0.15;
+        trailMat.opacity = (sportOn || sim.stunt ? 0.78 : sim.fever ? 0.62 : lvl >= 6 ? 0.58 : 0.5) + Math.sin(t * 31) * 0.12;
         const len = 0.85 + Math.abs(Math.sin(t * 22)) * 0.5 + (sim.fever || sportOn ? 0.45 : 0) + (lvl >= 6 ? 0.2 : 0);
         tr.scale.set(sportOn ? 1.15 : 1, 1, len);
       } else {
@@ -265,7 +270,7 @@ function PlayerCar() {
       au.visible = aOn;
       if (aOn) {
         auraMat.color.set(sim.fever ? "#ff3b1a" : "#ffd23a");
-        auraMat.opacity = Math.min(0.75, 0.32 + (sim.fever ? 0.25 : 0.12) + Math.sin(t * 17) * 0.08);
+        auraMat.opacity = Math.min(0.42, 0.18 + (sim.fever ? 0.16 : 0.06) + Math.sin(t * 17) * 0.05);
         const sc = 1 + Math.sin(t * 12) * 0.05 + (sim.fever ? 0.14 : 0);
         au.scale.set(sc, sc, sc);
       }
@@ -318,11 +323,11 @@ function PlayerCar() {
       <group ref={root}>
         {/* neon underglow (combo 4+) */}
         <mesh ref={underglow} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.055, 0.15]} material={underMat} visible={false} renderOrder={2}>
-          <planeGeometry args={[3.0, 5.8]} />
+          <planeGeometry args={[2.2, 4.6]} />
         </mesh>
-        {/* golden aura ring (combo 6+ / fever) */}
+        {/* thin golden aura ring (combo 6+ / fever) */}
         <mesh ref={aura} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.065, 0.2]} material={auraMat} visible={false} renderOrder={2}>
-          <ringGeometry args={[1.25, 2.35, 32]} />
+          <ringGeometry args={[1.35, 1.85, 32]} />
         </mesh>
         <pointLight ref={rim} position={[0, 1.4, 2.2]} distance={9} decay={2} intensity={0} color="#ffb21a" />
         <group ref={body}>
@@ -486,7 +491,7 @@ function ActorItem({ index }: { index: number }) {
     g.position.set(cx, cy + a.y + lift, a.z);
     const yaw = roadYaw(s);
     if (a.fly > 0) {
-      const prog = 1.45 - a.fly;
+      const prog = Math.max(0, 1.45 - a.fly);
       g.rotation.set(prog * a.flySpin * 0.55, yaw + prog * 1.2, prog * a.flySpin);
     } else {
       g.rotation.set(0, yaw, 0);
@@ -821,7 +826,7 @@ function Rig() {
     feverS.current += ((sim.fever ? 1 : 0) - feverS.current) * (1 - Math.exp(-4 * dt));
     punch.current += (sim.camPunch - punch.current) * (1 - Math.exp(-10 * dt));
 
-    const crash = sim.wreck > 0 ? sim.wreck / 0.72 : 0;
+    const crash = sim.wreck > 0 ? sim.wreck / 0.5 : 0;
 
     let height = THREE.MathUtils.lerp(4.75, 9.8, pace);
     let back = THREE.MathUtils.lerp(8.7, 17.4, pace);
@@ -880,6 +885,54 @@ function Rig() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Skid marks on the asphalt (tire slip / scrape / hard braking)       */
+/* ------------------------------------------------------------------ */
+
+const SKID_MAX = 44;
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+
+function SkidMarks() {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const q = useMemo(() => new THREE.Quaternion(), []);
+  useFrame(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const marks = sim.skidMarks;
+    mesh.visible = marks.length > 0;
+    for (let i = 0; i < SKID_MAX; i++) {
+      const m = marks[i];
+      if (!m || m.life <= 0) {
+        dummy.position.set(0, -999, 0);
+        dummy.scale.set(0, 0, 0);
+        dummy.quaternion.identity();
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        continue;
+      }
+      const z = sim.distance - m.s;
+      const x = roadOffset(m.s) + m.xOff;
+      const y = roadLift(m.s) + 0.03;
+      const fade = Math.min(1, m.life / 0.7);
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(-Math.PI / 2, 0, 0);
+      q.setFromAxisAngle(Y_AXIS, -m.yaw);
+      dummy.quaternion.premultiply(q);
+      dummy.scale.set(m.width * (0.6 + 0.4 * fade), m.len * (0.7 + 0.3 * fade), 1);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, SKID_MAX]} visible={false} frustumCulled={false} renderOrder={1}>
+      <planeGeometry args={[1, 1]} />
+      <meshBasicMaterial color="#14161b" transparent opacity={0.5} depthWrite={false} toneMapped={false} />
+    </instancedMesh>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Scene                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -888,6 +941,7 @@ function Scene() {
     <>
       <color attach="background" args={["#6fbdf7"]} />
       <World />
+      <SkidMarks />
       <PlayerCar />
       {sim.actors.map((_, i) => (
         <ActorItem key={i} index={i} />
@@ -901,12 +955,14 @@ function Scene() {
 }
 
 export function RaceCanvas() {
+  /* mobile: cap pixel ratio lower + skip MSAA to keep the frame budget */
+  const coarse = typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches);
   return (
     <Canvas
       shadows
-      dpr={[1, 1.35]}
+      dpr={coarse ? [1, 1.25] : [1, 1.5]}
       camera={{ position: [0, 6.5, 12], fov: 54, near: 0.1, far: 900 }}
-      gl={{ antialias: true, alpha: false, powerPreference: "high-performance", stencil: false }}
+      gl={{ antialias: !coarse, alpha: false, powerPreference: "high-performance", stencil: false }}
     >
       <Scene />
     </Canvas>

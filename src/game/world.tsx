@@ -114,16 +114,16 @@ function makeRoadTexture() {
   if (g) {
     g.fillStyle = "#444a54";
     g.fillRect(0, 0, w, h);
-    // rough brush sweeps (ink-wash asphalt)
-    for (let i = 0; i < 46; i++) {
+    // rough brush sweeps (ink-wash asphalt) — softened for a calmer road surface
+    for (let i = 0; i < 22; i++) {
       const y0 = Math.random() * h;
       const x0 = Math.random() * w;
       const len = 40 + Math.random() * 150;
       const th = 6 + Math.random() * 22;
       const dark = Math.random() < 0.55;
       g.strokeStyle = dark
-        ? `rgba(20,22,28,${0.1 + Math.random() * 0.16})`
-        : `rgba(150,160,176,${0.06 + Math.random() * 0.12})`;
+        ? `rgba(20,22,28,${0.05 + Math.random() * 0.07})`
+        : `rgba(150,160,176,${0.03 + Math.random() * 0.05})`;
       g.lineWidth = th;
       g.lineCap = "round";
       g.beginPath();
@@ -132,29 +132,29 @@ function makeRoadTexture() {
       g.stroke();
     }
     // asphalt speckle
-    for (let i = 0; i < 9000; i++) {
+    for (let i = 0; i < 2400; i++) {
       const shade = 45 + Math.floor(Math.random() * 70);
-      g.fillStyle = `rgba(${shade},${shade + 2},${shade + 6},${0.22 + Math.random() * 0.3})`;
+      g.fillStyle = `rgba(${shade},${shade + 2},${shade + 6},${0.1 + Math.random() * 0.14})`;
       const x = Math.random() * w;
       const y = Math.random() * h;
       const s = 1 + Math.random() * 2.4;
       g.fillRect(x, y, s, s);
     }
-    // halftone dot clusters in the shadows
-    for (let i = 0; i < 2600; i++) {
+    // halftone dot clusters in the shadows (v3: intensity cut to <50% of v2)
+    for (let i = 0; i < 520; i++) {
       const x = Math.random() * w;
       const y = Math.random() * h;
       const edge = Math.min(x, w - x) / w;
-      const r = 0.7 + Math.random() * 1.6 + (0.2 - Math.min(0.2, edge)) * 9;
-      g.fillStyle = `rgba(12,13,18,${0.12 + Math.random() * 0.22})`;
+      const r = 0.7 + Math.random() * 1.4 + (0.2 - Math.min(0.2, edge)) * 5;
+      g.fillStyle = `rgba(12,13,18,${0.05 + Math.random() * 0.08})`;
       g.beginPath();
       g.arc(x, y, r, 0, Math.PI * 2);
       g.fill();
     }
-    // ink scratches
-    g.strokeStyle = "rgba(10,11,15,0.42)";
-    for (let i = 0; i < 70; i++) {
-      g.lineWidth = 0.8 + Math.random() * 1.8;
+    // ink scratches (subtle)
+    g.strokeStyle = "rgba(10,11,15,0.16)";
+    for (let i = 0; i < 18; i++) {
+      g.lineWidth = 0.8 + Math.random() * 1.2;
       const x0 = Math.random() * w;
       const y0 = Math.random() * h;
       g.beginPath();
@@ -220,20 +220,20 @@ function halftoneTexture() {
   c.height = s;
   const g = c.getContext("2d");
   if (g) {
-    g.fillStyle = "#f2f2f2";
+    g.fillStyle = "#f6f6f6";
     g.fillRect(0, 0, s, s);
-    // halftone dots + rough ink hatch strokes
-    for (let y = 8; y < s; y += 16) {
-      for (let x = (y / 16) % 2 === 0 ? 8 : 16; x < s; x += 16) {
-        g.fillStyle = "rgba(70,70,78,0.55)";
+    // halftone dots + light hatch strokes (v3: much gentler terrain texture)
+    for (let y = 16; y < s; y += 32) {
+      for (let x = (y / 32) % 2 === 0 ? 16 : 32; x < s; x += 32) {
+        g.fillStyle = "rgba(90,95,105,0.16)";
         g.beginPath();
-        g.arc(x, y, 2.6, 0, Math.PI * 2);
+        g.arc(x, y, 2.2, 0, Math.PI * 2);
         g.fill();
       }
     }
-    g.strokeStyle = "rgba(40,42,50,0.35)";
-    for (let i = 0; i < 26; i++) {
-      g.lineWidth = 0.8 + Math.random() * 1.6;
+    g.strokeStyle = "rgba(60,64,72,0.12)";
+    for (let i = 0; i < 7; i++) {
+      g.lineWidth = 0.8 + Math.random() * 1.2;
       const x = Math.random() * s;
       const y = Math.random() * s;
       g.beginPath();
@@ -385,7 +385,7 @@ function Clouds({ blend }: { blend: Blend }) {
   );
   const items = useMemo(
     () =>
-      Array.from({ length: 11 }, (_, i) => ({
+      Array.from({ length: 6 }, (_, i) => ({
         x: -230 + hash1(i * 3.1) * 460,
         y: 34 + hash1(i * 5.7) * 58,
         z: -230 - hash1(i * 7.3) * 190,
@@ -463,14 +463,14 @@ function Lights({ blend }: { blend: Blend }) {
         castShadow
         position={[-26, 46, 22]}
         intensity={2.5}
-        shadow-mapSize-width={1024}
-        shadow-mapSize-height={1024}
-        shadow-camera-left={-22}
-        shadow-camera-right={22}
-        shadow-camera-top={26}
-        shadow-camera-bottom={-26}
+        shadow-mapSize-width={512}
+        shadow-mapSize-height={512}
+        shadow-camera-left={-15}
+        shadow-camera-right={15}
+        shadow-camera-top={19}
+        shadow-camera-bottom={-19}
         shadow-camera-near={1}
-        shadow-camera-far={140}
+        shadow-camera-far={110}
         shadow-bias={-0.0008}
         target={target}
       />
@@ -535,17 +535,17 @@ function Sea({ blend }: { blend: Blend }) {
             // 4-band cel shading
             float band = floor(clamp(w * 0.5 + 0.5, 0.0, 0.999) * 4.0) / 3.0;
             vec3 col = mix(uDeep, uShallow, 0.12 + band * 0.78);
-            // halftone dots in the shadow bands
+            // halftone dots in the shadow bands (softened: 18% strength)
             vec2 hp = fract(vWorld.xz * 0.85) - 0.5;
             float dots = smoothstep(0.36, 0.24, length(hp));
-            col = mix(col, col * 0.7, dots * (1.0 - band) * 0.6);
+            col = mix(col, col * 0.84, dots * (1.0 - band) * 0.2);
             float crest = smoothstep(0.6, 0.98, w);
-            // rough ink line tracing the wave crests
+            // faint ink line tracing the wave crests
             float inkLine = smoothstep(0.76, 0.8, w) * (1.0 - smoothstep(0.8, 0.86, w));
             float glint = pow(max(0.0, sin(p.x * 2.1 + uTime * 2.2) * sin(p.y * 1.7 - uTime * 1.9)), 6.0);
             col += uSun * glint * (0.28 + uNight * 0.1);
             col = mix(col, uFoam, crest * 0.4 + glint * 0.22);
-            col = mix(col, uDeep * 0.28, inkLine * 0.8);
+            col = mix(col, uDeep * 0.55, inkLine * 0.28);
             float dist = length(vWorld - cameraPosition);
             float f = smoothstep(uFogNear, uFogFar, dist);
             col = mix(col, uFog, f);
@@ -569,7 +569,7 @@ function Sea({ blend }: { blend: Blend }) {
   });
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[320, -0.08, -360]} material={material} frustumCulled={false}>
-      <planeGeometry args={[640, 900, 48, 48]} />
+      <planeGeometry args={[640, 900, 24, 24]} />
     </mesh>
   );
 }
@@ -632,9 +632,9 @@ function RoadRibbon() {
     pos.needsUpdate = true;
     uv.needsUpdate = true;
     const f = sim.feverMix;
-    material.emissive.setRGB(1, 0.32, 0.05);
-    material.emissiveIntensity = f * 0.35;
-    material.color.setRGB(1 + f * 0.12, 1 - f * 0.02, 1 - f * 0.12);
+    material.emissive.setRGB(1, 0.34, 0.06);
+    material.emissiveIntensity = f * 0.09;
+    material.color.setRGB(1 + f * 0.035, 1 - f * 0.005, 1 - f * 0.035);
   });
   return <mesh ref={mesh} geometry={geometry} material={material} receiveShadow frustumCulled={false} />;
 }
@@ -719,8 +719,8 @@ function TerrainRibbon({ spec, color }: { spec: TerrainSpec; color: THREE.Color 
     updateTerrain(geometry, spec);
     material.color.copy(color);
     const f = sim.feverMix;
-    material.emissive.setRGB(1, 0.3, 0.06);
-    material.emissiveIntensity = f * 0.3;
+    material.emissive.setRGB(1, 0.32, 0.06);
+    material.emissiveIntensity = f * 0.07;
   });
   return <mesh geometry={geometry} material={material} receiveShadow frustumCulled={false} />;
 }
@@ -870,7 +870,7 @@ function GuardRails() {
   });
   return (
     <>
-      <instancedMesh ref={posts} args={[undefined, undefined, count]} frustumCulled={false} castShadow>
+      <instancedMesh ref={posts} args={[undefined, undefined, count]} frustumCulled={false}>
         <boxGeometry args={[0.14, 0.72, 0.14]} />
         <meshToonMaterial gradientMap={toonGradient()} color="#c7d0d8" />
       </instancedMesh>
@@ -914,7 +914,7 @@ function Roadside({ blend }: { blend: Blend }) {
     [],
   );
 
-  const paraColors = ["#ff5a7a", "#2fb7ff", "#ffd21a", "#39d98a", "#ff8a1a", "#b06bff", "#ff5a7a"];
+  const paraColors = ["#e07a90", "#4aa3d8", "#e8c24a", "#4dbb8c", "#e8964a", "#9a7ad8", "#e07a90"];
 
   useFrame(() => {
     lampGlowMat.color.copy(blend.lampGlow);
@@ -1218,14 +1218,15 @@ export function World() {
     updateBlend(blend, sim.theme, Math.min(delta, 0.05));
     const f = sim.feverMix;
     if (f > 0.002) {
+      /* v3 restraint: only a gentle warm rim on the horizon — the road and traffic keep their contrast */
       tmpColor.set("#ff6a2a");
-      blend.fog.lerp(tmpColor, f * 0.45);
+      blend.fog.lerp(tmpColor, f * 0.1);
       tmpColor.set("#ffb23a");
-      blend.skyHorizon.lerp(tmpColor, f * 0.42);
+      blend.skyHorizon.lerp(tmpColor, f * 0.14);
       tmpColor.set("#ff4a6a");
-      blend.skyMid.lerp(tmpColor, f * 0.24);
+      blend.skyMid.lerp(tmpColor, f * 0.06);
       tmpColor.set("#ff8a3a");
-      blend.hemiGround.lerp(tmpColor, f * 0.35);
+      blend.hemiGround.lerp(tmpColor, f * 0.12);
     }
   });
   return (

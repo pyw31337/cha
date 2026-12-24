@@ -64,38 +64,23 @@ function makeSplats(ev: FxEvent, now: number, out: Splat[]) {
     });
   };
 
+  /* v3 restraint: small combo/graze hits and utility events no longer splatter the screen —
+     only major beats get one compact, low-alpha ink accent near the car */
+  if (ev.kind === "checkpoint" || ev.kind === "turbo" || ev.kind === "cannon" || ev.kind === "land") return;
+  if ((ev.kind === "graze" || ev.kind === "combo") && p < 0.62) return;
+
   if (ev.kind === "fever" || ev.kind === "tank" || ev.kind === "stunt" || ev.kind === "sport") {
-    // burst: one centre splash + two corner accents (kept punchy, never covering the road)
     const isCyan = ev.kind === "stunt" || ev.kind === "sport";
-    push(0.5, isCyan ? 0.5 : 0.6, p * 0.65, 0.62, 0.8, true, isCyan ? "57,230,255" : pal.main, pal.accent);
-    push(0.05, 0.24 + Math.random() * 0.2, p * 0.38, 0.6, 0.55, false, ev.kind === "tank" ? "18,18,24" : isCyan ? "57,230,255" : pal.main, pal.accent);
-    push(0.95, 0.22 + Math.random() * 0.24, p * 0.38, 0.6, 0.55, false, isCyan ? "255,225,74" : pal.main, pal.accent);
-    return;
-  }
-  if (ev.kind === "checkpoint") {
-    push(0.08, 0.26 + Math.random() * 0.14, 0.5, 0.6, 0.55, false, "255,225,74", "18,18,24");
-    push(0.92, 0.26 + Math.random() * 0.14, 0.5, 0.6, 0.55, false, "57,230,255", "18,18,24");
-    return;
-  }
-  if (ev.kind === "turbo" || ev.kind === "cannon") {
-    push(0.5 + side * 0.05, 0.84, p * 0.6, 0.45, 0.65, false, pal.main, pal.accent);
-    return;
-  }
-  if (ev.kind === "land") {
-    push(0.5 + side * 0.05, 0.88, p * 0.5, 0.4, 0.55, false, "18,18,24", "255,225,74");
+    push(0.5, isCyan ? 0.56 : 0.62, p * 0.6, 0.45, 0.5, true, isCyan ? "57,230,255" : pal.main, pal.accent);
     return;
   }
 
-  // graze / combo / smash / explode / crash — splash near the car, plus a side edge fleck at high combo
-  const ay = 0.62 + (Math.random() - 0.5) * 0.06;
-  const ax = 0.5 + ev.x * 0.075;
-  const ring = ev.kind === "crash" || ev.kind === "explode" || (ev.kind === "combo" && p >= 0.75) || p >= 1.25;
-  push(ax, ay, Math.min(1.6, p), ev.kind === "crash" ? 0.55 : 0.42 + p * 0.07, 0.62 + Math.min(0.3, p * 0.16), ring, pal.main, pal.accent);
-  if (p >= 0.95) {
-    push(side > 0 ? 0.97 : 0.03, 0.3 + Math.random() * 0.25, p * 0.4, 0.5, 0.55, false, pal.accent === "18,18,24" ? "18,18,24" : pal.accent, pal.main);
-  }
-  if (p >= 1.35) {
-    push(side > 0 ? 0.03 : 0.97, 0.24 + Math.random() * 0.2, p * 0.38, 0.55, 0.5, false, pal.main, pal.accent);
+  const ay = 0.66 + (Math.random() - 0.5) * 0.04;
+  const ax = 0.5 + ev.x * 0.06;
+  const ring = ev.kind === "crash" || ev.kind === "explode";
+  push(ax, ay, Math.min(1.4, p), ev.kind === "crash" ? 0.42 : 0.32 + p * 0.04, 0.42 + Math.min(0.18, p * 0.1), ring, pal.main, pal.accent);
+  if (p >= 1.3) {
+    push(side > 0 ? 0.98 : 0.02, 0.34, p * 0.3, 0.36, 0.36, false, pal.accent === "18,18,24" ? "18,18,24" : pal.accent, pal.main);
   }
 }
 
@@ -104,9 +89,9 @@ function drawSplat(g: CanvasRenderingContext2D, s: Splat, now: number, w: number
   if (age >= 1) return;
   const pop = age < 0.12 ? age / 0.12 : 1;
   const fade = Math.pow(1 - age, 2.0);
-  const alpha = Math.min(0.8, fade * (0.34 + 0.16 * Math.min(1.6, s.power)));
+  const alpha = Math.min(0.52, fade * (0.2 + 0.12 * Math.min(1.6, s.power)));
   const minDim = Math.min(w, h);
-  const R = minDim * (0.022 + 0.03 * Math.min(1.8, s.power)) * (0.55 + 0.45 * pop) * (1 + age * 0.22) * s.scale;
+  const R = minDim * (0.018 + 0.024 * Math.min(1.8, s.power)) * (0.55 + 0.45 * pop) * (1 + age * 0.18) * s.scale;
   const cx = s.ax * w;
   const cy = s.ay * h;
   const rnd = mulberry32(s.seed);
@@ -198,15 +183,15 @@ function drawSplat(g: CanvasRenderingContext2D, s: Splat, now: number, w: number
 
 function drawFever(g: CanvasRenderingContext2D, t: number, w: number, h: number, mix: number) {
   if (mix <= 0.02) return;
-  const n = 26;
+  const n = 14;
   const bw = w / n;
   for (let i = 0; i < n; i++) {
     const x = (i + 0.5) * bw;
     const wob = Math.sin(t * 9 + i * 1.7) * 0.5 + 0.5;
-    const fh = (34 + 96 * wob) * mix * (0.65 + 0.35 * Math.abs(Math.sin(i * 2.3 + 1)));
+    const fh = (18 + 46 * wob) * mix * (0.65 + 0.35 * Math.abs(Math.sin(i * 2.3 + 1)));
     const grad = g.createLinearGradient(0, h, 0, h - fh);
-    grad.addColorStop(0, `rgba(255,80,16,${0.6 * mix})`);
-    grad.addColorStop(0.45, `rgba(255,166,30,${0.4 * mix})`);
+    grad.addColorStop(0, `rgba(255,90,20,${0.34 * mix})`);
+    grad.addColorStop(0.45, `rgba(255,170,40,${0.22 * mix})`);
     grad.addColorStop(1, "rgba(255,225,80,0)");
     g.fillStyle = grad;
     g.beginPath();
@@ -216,8 +201,8 @@ function drawFever(g: CanvasRenderingContext2D, t: number, w: number, h: number,
     g.closePath();
     g.fill();
     /* black ink flame outline */
-    g.strokeStyle = `rgba(18,18,24,${0.55 * mix})`;
-    g.lineWidth = 1.5;
+    g.strokeStyle = `rgba(18,18,24,${0.3 * mix})`;
+    g.lineWidth = 1;
     g.beginPath();
     g.moveTo(x - bw * 0.4, h - fh * 0.28);
     g.quadraticCurveTo(x - bw * 0.1, h - fh * 0.7, x + Math.sin(t * 12 + i) * 8, h - fh * 0.98);
@@ -227,16 +212,16 @@ function drawFever(g: CanvasRenderingContext2D, t: number, w: number, h: number,
   for (const side of [0, 1]) {
     const x0 = side === 0 ? 0 : w;
     const dir = side === 0 ? 1 : -1;
-    const grad = g.createLinearGradient(x0, 0, x0 + dir * 96 * mix, 0);
-    grad.addColorStop(0, `rgba(255,70,20,${0.55 * mix})`);
-    grad.addColorStop(0.55, `rgba(255,160,30,${0.28 * mix})`);
+    const grad = g.createLinearGradient(x0, 0, x0 + dir * 46 * mix, 0);
+    grad.addColorStop(0, `rgba(255,80,24,${0.3 * mix})`);
+    grad.addColorStop(0.55, `rgba(255,166,36,${0.16 * mix})`);
     grad.addColorStop(1, "rgba(255,220,80,0)");
     g.fillStyle = grad;
-    const tongues = 9;
+    const tongues = 5;
     for (let i = 0; i < tongues; i++) {
       const y = (i / tongues) * h;
       const hh = h / tongues;
-      const reach = (40 + 70 * (0.5 + 0.5 * Math.sin(t * 10 + i * 1.9 + side))) * mix;
+      const reach = (18 + 34 * (0.5 + 0.5 * Math.sin(t * 10 + i * 1.9 + side))) * mix;
       g.beginPath();
       g.moveTo(x0, y - hh * 0.5);
       g.quadraticCurveTo(x0 + dir * reach * 0.5, y - hh * 0.2, x0 + dir * reach, y);
@@ -247,24 +232,23 @@ function drawFever(g: CanvasRenderingContext2D, t: number, w: number, h: number,
   }
 }
 
-function drawSpeedLines(g: CanvasRenderingContext2D, t: number, w: number, h: number, combo: number, boosting: boolean) {
-  const intensity = boosting ? 1 : Math.max(0, Math.min(1, (combo - 2) / 4));
-  if (intensity <= 0.02) return;
+function drawSpeedLines(g: CanvasRenderingContext2D, t: number, w: number, h: number, _combo: number, boosting: boolean) {
+  /* v3 restraint: only during boost/fever, thin & sparse at the far edges — the road stays clear */
+  if (!boosting) return;
+  const intensity = 0.55;
   const cx = w / 2;
-  const cy = h * 0.55;
-  const maxR = Math.hypot(w, h) * 0.6;
-  const lines = 34;
-  const tick = Math.floor(t * 18);
+  const cy = h * 0.58;
+  const maxR = Math.hypot(w, h) * 0.62;
+  const lines = 14;
+  const tick = Math.floor(t * 16);
   for (let i = 0; i < lines; i++) {
     const rnd = mulberry32(tick * 131 + i * 17)();
-    if (rnd > 0.45 + intensity * 0.4) continue;
+    if (rnd > 0.5) continue;
     const ang = (i / lines) * Math.PI * 2 + rnd * 0.2;
-    const r0 = maxR * (0.48 + rnd * 0.15);
-    const r1 = maxR * (0.72 + rnd * 0.3);
-    g.strokeStyle = boosting && rnd > 0.5
-      ? `rgba(255,150,40,${intensity * 0.75})`
-      : `rgba(255,255,255,${intensity * 0.65})`;
-    g.lineWidth = 1.5 + rnd * 3.5;
+    const r0 = maxR * (0.62 + rnd * 0.12);
+    const r1 = maxR * (0.82 + rnd * 0.22);
+    g.strokeStyle = rnd > 0.55 ? `rgba(255,170,60,${intensity * 0.42})` : `rgba(255,255,255,${intensity * 0.36})`;
+    g.lineWidth = 0.7 + rnd * 1.1;
     g.lineCap = "round";
     g.beginPath();
     g.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
@@ -291,7 +275,10 @@ export function InkOverlay() {
     let h = 0;
     let dpr = 1;
     const resize = () => {
-      dpr = Math.min(2, window.devicePixelRatio || 1);
+      /* low-res redraw: cap DPR and render smaller on phones — ink splats are soft
+         shapes, so the upscaled canvas is visually identical at a fraction of the fill cost */
+      const base = Math.min(1.25, window.devicePixelRatio || 1);
+      dpr = window.innerWidth < 700 ? base * 0.8 : base;
       w = canvas.clientWidth;
       h = canvas.clientHeight;
       canvas.width = Math.max(1, Math.floor(w * dpr));
@@ -304,10 +291,13 @@ export function InkOverlay() {
     let lastFxId = sim.fxSeq;
     const splats: Splat[] = [];
     let raf = 0;
+    let dirty = false;
+    const stats = { frames: 0, activeFrames: 0, skipped: 0, clears: 0 };
+    (window as unknown as { __inkOverlayStats?: typeof stats }).__inkOverlayStats = stats;
 
     const loop = () => {
       const t = performance.now() / 1000;
-      g.clearRect(0, 0, w, h);
+      stats.frames += 1;
 
       /* consume new sim VFX events */
       if (sim.fx.length > 0) {
@@ -317,16 +307,34 @@ export function InkOverlay() {
           makeSplats(ev, t, splats);
         }
       }
-      if (splats.length > 12) splats.splice(0, splats.length - 12);
+      if (splats.length > 6) splats.splice(0, splats.length - 6);
 
-      if (sim.status === "play" || sim.status === "over") {
-        drawSpeedLines(g, t, w, h, sim.combo, sim.boost > 0 || sim.tank > 0);
-        drawFever(g, t, w, h, sim.feverMix);
-      }
-      for (const s of splats) drawSplat(g, s, t, w, h);
-      for (let i = splats.length - 1; i >= 0; i--) {
-        const s = splats[i]!;
-        if (t - s.born >= s.life) splats.splice(i, 1);
+      const playing = sim.status === "play";
+      const boosting = playing && (sim.boost > 0 || sim.tank > 0 || sim.fever || sim.sport > 0);
+      const speedIntensity = boosting ? 1 : 0;
+      const feverMix = playing || sim.status === "over" ? sim.feverMix : 0;
+      const active = splats.length > 0 || speedIntensity > 0.02 || feverMix > 0.02;
+
+      if (active) {
+        stats.activeFrames += 1;
+        g.clearRect(0, 0, w, h);
+        stats.clears += 1;
+        if (playing) drawSpeedLines(g, t, w, h, sim.combo, boosting);
+        drawFever(g, t, w, h, feverMix);
+        for (const s of splats) drawSplat(g, s, t, w, h);
+        for (let i = splats.length - 1; i >= 0; i--) {
+          const s = splats[i]!;
+          if (t - s.born >= s.life) splats.splice(i, 1);
+        }
+        dirty = true;
+      } else {
+        /* nothing on screen — skip all drawing (and only clear once) */
+        stats.skipped += 1;
+        if (dirty) {
+          g.clearRect(0, 0, w, h);
+          stats.clears += 1;
+          dirty = false;
+        }
       }
       raf = requestAnimationFrame(loop);
     };

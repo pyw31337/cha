@@ -13,9 +13,9 @@ const fallback: Settings = {
   bgm: true,
   sfx: true,
   voice: true,
-  bgmVol: 0.7,
-  sfxVol: 0.8,
-  voiceVol: 0.95,
+  bgmVol: 0.6,
+  sfxVol: 0.9,
+  voiceVol: 0.75,
   muted: false,
 };
 
