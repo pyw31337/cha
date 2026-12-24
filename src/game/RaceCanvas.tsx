@@ -121,7 +121,6 @@ const TRAFFIC_URLS = [
   pub("/sprites/car-blue.png"),
   pub("/sprites/car-red.png"),
   pub("/sprites/car-orange.png"),
-  pub("/sprites/car-white.png"),
 ];
 const BOOST_FX = [pub("/sprites/fx-boost-1.png"), pub("/sprites/fx-boost-2.png"), pub("/sprites/fx-boost-3.png")];
 const SLIP_FX = [pub("/sprites/fx-slip-1.png"), pub("/sprites/fx-slip-2.png"), pub("/sprites/fx-slip-3.png")];
@@ -561,15 +560,14 @@ function Ribbon({
 }) {
   const mat = useMemo(() => spriteMaterial(url), [url]);
   const ref = useRef<THREE.Group>(null);
-  const camera = useThree((state) => state.camera);
+  const facing = x < 0 ? -Math.PI / 2 : Math.PI / 2;
   useFrame(() => {
     const group = ref.current;
     if (!group) return;
     const shift = sim.scroll % spacing;
     group.children.forEach((child, index) => {
-      const side = index % 2 === 0 ? 0 : 0.8;
-      child.position.set(x + (index % 3) * side * Math.sign(x || 1), y, z0 - index * spacing + shift);
-      standOnRoad(child, camera);
+      child.position.set(x, y, z0 - index * spacing + shift);
+      child.rotation.set(0, facing, 0);
     });
   });
   return (
@@ -586,10 +584,10 @@ function Ribbon({
 function Coast() {
   return (
     <>
-      <Ribbon url={pub("/sprites/palm.png")} count={9} spacing={18} x={8.8} y={2.05} size={[3.4, 4.3]} />
-      <Ribbon url={pub("/sprites/shop.png")} count={6} spacing={28} x={-10.4} y={2.05} size={[4.4, 4.4]} />
-      <Ribbon url={pub("/sprites/hotel.png")} count={5} spacing={34} x={-14.8} y={3.3} size={[3.6, 6.6]} z0={6} />
-      <Ribbon url={pub("/sprites/lamp.png")} count={10} spacing={14} x={-7.2} y={1.75} size={[0.95, 3.5]} z0={10} />
+      <Ribbon url={pub("/sprites/palm.png")} count={8} spacing={22} x={9.2} y={2.1} size={[4.6, 4.2]} />
+      <Ribbon url={pub("/sprites/shop.png")} count={7} spacing={18} x={-8.6} y={1.45} size={[8.2, 3.0]} />
+      <Ribbon url={pub("/sprites/hotel.png")} count={5} spacing={28} x={-13.4} y={3.2} size={[5.4, 6.6]} z0={4} />
+      <Ribbon url={pub("/sprites/lamp.png")} count={12} spacing={12} x={-7.15} y={1.7} size={[0.5, 3.3]} z0={8} />
     </>
   );
 }
