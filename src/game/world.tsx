@@ -1,0 +1,1130 @@
+import { useLayoutEffect, useMemo, useRef } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import * as THREE from "three";
+import {
+  ROAD_HALF,
+  CHECKPOINT_GAP,
+  roadLift,
+  roadOffset,
+  roadYaw,
+  sim,
+} from "@/game/sim";
+import { THEMES, softGlowTexture, sunGlowTexture } from "@/game/theme3d";
+import {
+  ArchGate,
+  CloudPuff,
+  HotelBuilding,
+  PalmTree,
+  Parasol,
+  Sailboat,
+  ShopBuilding,
+  StreetLamp,
+  hotelLitRef,
+} from "@/game/models";
+
+/* ------------------------------------------------------------------ */
+/* Theme blending state (mutable, updated per frame)                   */
+/* ------------------------------------------------------------------ */
+
+const COLOR_KEYS = [
+  "skyTop",
+  "skyMid",
+  "skyHorizon",
+  "sun",
+  "sunGlow",
+  "fog",
+  "hemiSky",
+  "hemiGround",
+  "dirColor",
+  "seaDeep",
+  "seaShallow",
+  "foam",
+  "cloud",
+  "grass",
+  "grassDark",
+  "sand",
+  "sandWet",
+  "lampGlow",
+  "windowLight",
+  "neonA",
+  "neonB",
+] as const;
+
+type ColorKey = (typeof COLOR_KEYS)[number];
+
+type Blend = Record<ColorKey, THREE.Color> & {
+  night: number;
+  hemiIntensity: number;
+  dirIntensity: number;
+  fogNear: number;
+  fogFar: number;
+  cloudOpacity: number;
+  ambient: number;
+};
+
+function createBlend(): Blend {
+  const t = THEMES[0]!;
+  const colors = {} as Record<ColorKey, THREE.Color>;
+  for (const key of COLOR_KEYS) colors[key] = new THREE.Color(t[key]);
+  return {
+    ...colors,
+    night: t.night,
+    hemiIntensity: t.hemiIntensity,
+    dirIntensity: t.dirIntensity,
+    fogNear: t.fogNear,
+    fogFar: t.fogFar,
+    cloudOpacity: t.cloudOpacity,
+    ambient: t.ambient,
+  };
+}
+
+const tmpColor = new THREE.Color();
+
+function updateBlend(b: Blend, themeIdx: number, dt: number) {
+  const tgt = THEMES[((themeIdx % THEMES.length) + THEMES.length) % THEMES.length]!;
+  const k = 1 - Math.exp(-1.25 * dt);
+  for (const key of COLOR_KEYS) b[key].lerp(tmpColor.set(tgt[key]), k);
+  b.night += (tgt.night - b.night) * k;
+  b.hemiIntensity += (tgt.hemiIntensity - b.hemiIntensity) * k;
+  b.dirIntensity += (tgt.dirIntensity - b.dirIntensity) * k;
+  b.fogNear += (tgt.fogNear - b.fogNear) * k;
+  b.fogFar += (tgt.fogFar - b.fogFar) * k;
+  b.cloudOpacity += (tgt.cloudOpacity - b.cloudOpacity) * k;
+  b.ambient += (tgt.ambient - b.ambient) * k;
+}
+
+function hash1(n: number) {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/* ------------------------------------------------------------------ */
+/* Road texture (procedural canvas)                                    */
+/* ------------------------------------------------------------------ */
+
+const ROAD_TILE = 12; // metres per vertical tile
+
+function makeRoadTexture() {
+  const w = 512;
+  const h = 512;
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const g = c.getContext("2d");
+  if (g) {
+    g.fillStyle = "#3c4047";
+    g.fillRect(0, 0, w, h);
+    // asphalt speckle
+    for (let i = 0; i < 9000; i++) {
+      const shade = 45 + Math.floor(Math.random() * 55);
+      g.fillStyle = `rgba(${shade},${shade + 2},${shade + 6},${0.22 + Math.random() * 0.3})`;
+      const x = Math.random() * w;
+      const y = Math.random() * h;
+      const s = 1 + Math.random() * 2.2;
+      g.fillRect(x, y, s, s);
+    }
+    // faint darker tire tracks along each lane center
+    const half = ROAD_HALF;
+    const toU = (x: number) => ((x + half) / (2 * half)) * w;
+    for (let lane = -2; lane <= 2; lane++) {
+      for (const off of [-0.55, 0.55]) {
+        const u = toU(lane * 2.45 + off);
+        const grad = g.createLinearGradient(u - 18, 0, u + 18, 0);
+        grad.addColorStop(0, "rgba(0,0,0,0)");
+        grad.addColorStop(0.5, "rgba(18,20,24,0.26)");
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        g.fillStyle = grad;
+        g.fillRect(u - 18, 0, 36, h);
+      }
+    }
+    // dashed white lane dividers at ±0.5 and ±1.5 lanes
+    const dashH = h * 0.26;
+    const dashGap = h * 0.24;
+    for (const bx of [-1.5 * 2.45, -0.5 * 2.45, 0.5 * 2.45, 1.5 * 2.45]) {
+      const u = toU(bx);
+      g.fillStyle = "rgba(246,248,252,0.94)";
+      for (let y = 0; y < h; y += dashH + dashGap) {
+        g.fillRect(u - 4.5, y, 9, dashH);
+      }
+    }
+    // solid yellow edge lines at ±2.5 lanes
+    g.fillStyle = "#ffd84a";
+    for (const bx of [-2.5 * 2.45, 2.5 * 2.45]) {
+      const u = toU(bx);
+      g.fillRect(u - 5, 0, 10, h);
+    }
+    // subtle transverse seams
+    g.fillStyle = "rgba(15,17,20,0.25)";
+    g.fillRect(0, 0, w, 3);
+    g.fillRect(0, h / 2, w, 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/* ------------------------------------------------------------------ */
+/* Sky dome + sun + clouds + fog + lights                              */
+/* ------------------------------------------------------------------ */
+
+function SkyDome({ blend }: { blend: Blend }) {
+  const { camera } = useThree();
+  const mesh = useRef<THREE.Mesh>(null);
+  const uniforms = useMemo(
+    () => ({
+      uTop: { value: new THREE.Color(THEMES[0]!.skyTop) },
+      uMid: { value: new THREE.Color(THEMES[0]!.skyMid) },
+      uHorizon: { value: new THREE.Color(THEMES[0]!.skyHorizon) },
+      uSun: { value: new THREE.Color("#fff6cf") },
+      uSunDir: { value: new THREE.Vector3(-0.32, 0.14, -1).normalize() },
+      uNight: { value: 0 },
+      uTime: { value: 0 },
+    }),
+    [],
+  );
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uTop;
+          uniform vec3 uMid;
+          uniform vec3 uHorizon;
+          uniform vec3 uSun;
+          uniform vec3 uSunDir;
+          uniform float uNight;
+          uniform float uTime;
+          varying vec3 vDir;
+
+          float hash(vec2 p) {
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+          }
+          void main() {
+            vec3 d = normalize(vDir);
+            float h = clamp(d.y, -1.0, 1.0);
+            vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.3, h));
+            col = mix(col, uTop, smoothstep(0.24, 0.9, h));
+            col = mix(col, uHorizon * 0.8, smoothstep(0.0, -0.2, h));
+            float sd = max(dot(d, normalize(uSunDir)), 0.0);
+            col += uSun * pow(sd, 520.0) * 1.1;
+            col += uSun * pow(sd, 14.0) * 0.3;
+            col += uSun * pow(sd, 3.0) * 0.08;
+            if (uNight > 0.01) {
+              vec2 uv = d.xz / max(0.18, d.y + 0.4) * 7.0;
+              float s = hash(floor(uv * 14.0));
+              float tw = 0.65 + 0.35 * sin(uTime * 3.0 + s * 50.0);
+              float star = step(0.9962, s) * smoothstep(0.04, 0.4, d.y) * tw;
+              col += vec3(0.92, 0.96, 1.0) * star * uNight * 1.5;
+            }
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    [uniforms],
+  );
+  useFrame((_, delta) => {
+    const m = mesh.current;
+    if (m) m.position.copy(camera.position);
+    uniforms.uTime.value += Math.min(delta, 0.05);
+    uniforms.uTop.value.copy(blend.skyTop);
+    uniforms.uMid.value.copy(blend.skyMid);
+    uniforms.uHorizon.value.copy(blend.skyHorizon);
+    uniforms.uSun.value.copy(blend.sun);
+    uniforms.uNight.value = blend.night;
+  });
+  return (
+    <mesh ref={mesh} material={material} renderOrder={-10} frustumCulled={false}>
+      <sphereGeometry args={[520, 32, 18]} />
+    </mesh>
+  );
+}
+
+function SunSprite({ blend }: { blend: Blend }) {
+  const { camera } = useThree();
+  const sprite = useRef<THREE.Sprite>(null);
+  const dir = useMemo(() => new THREE.Vector3(-0.32, 0.14, -1).normalize(), []);
+  const pos = useMemo(() => new THREE.Vector3(), []);
+  const material = useMemo(
+    () =>
+      new THREE.SpriteMaterial({
+        map: sunGlowTexture(),
+        color: "#ffd98a",
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        depthTest: false,
+        fog: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    [],
+  );
+  useFrame(() => {
+    const s = sprite.current;
+    if (!s) return;
+    pos.copy(camera.position).addScaledVector(dir, 440);
+    s.position.copy(pos);
+    const size = THREE.MathUtils.lerp(190, 120, blend.night);
+    s.scale.set(size, size, 1);
+    material.color.copy(blend.sunGlow);
+    material.opacity = THREE.MathUtils.lerp(0.85, 0.6, blend.night);
+  });
+  return <sprite ref={sprite} material={material} renderOrder={-9} />;
+}
+
+function Clouds({ blend }: { blend: Blend }) {
+  const group = useRef<THREE.Group>(null);
+  const material = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#ffffff",
+        transparent: true,
+        opacity: 0.9,
+        fog: false,
+        depthWrite: false,
+      }),
+    [],
+  );
+  const items = useMemo(
+    () =>
+      Array.from({ length: 11 }, (_, i) => ({
+        x: -230 + hash1(i * 3.1) * 460,
+        y: 34 + hash1(i * 5.7) * 58,
+        z: -230 - hash1(i * 7.3) * 190,
+        scale: 1.1 + hash1(i * 2.9) * 1.7,
+        seed: i * 1.7,
+        drift: 1 + hash1(i * 4.4) * 1.5,
+      })),
+    [],
+  );
+  useFrame(({ clock }) => {
+    material.color.copy(blend.cloud);
+    material.opacity = blend.cloudOpacity;
+    const g = group.current;
+    if (g) {
+      g.children.forEach((child, i) => {
+        const item = items[i];
+        if (!item) return;
+        child.position.x = item.x + Math.sin(clock.elapsedTime * 0.02 * item.drift + i) * 26;
+      });
+    }
+  });
+  return (
+    <group ref={group}>
+      {items.map((item, i) => (
+        <group key={i} position={[item.x, item.y, item.z]} scale={[item.scale, item.scale, item.scale]}>
+          <CloudPuff seed={item.seed} tint={material} />
+        </group>
+      ))}
+    </group>
+  );
+}
+
+function Atmosphere({ blend }: { blend: Blend }) {
+  const { scene } = useThree();
+  useLayoutEffect(() => {
+    const fog = new THREE.Fog(THEMES[0]!.fog, THEMES[0]!.fogNear, THEMES[0]!.fogFar);
+    scene.fog = fog;
+    return () => {
+      scene.fog = null;
+    };
+  }, [scene]);
+  useFrame(() => {
+    const fog = scene.fog;
+    if (fog instanceof THREE.Fog) {
+      fog.color.copy(blend.fog);
+      fog.near = blend.fogNear;
+      fog.far = blend.fogFar;
+    }
+  });
+  return null;
+}
+
+function Lights({ blend }: { blend: Blend }) {
+  const hemi = useRef<THREE.HemisphereLight>(null);
+  const dir = useRef<THREE.DirectionalLight>(null);
+  const target = useMemo(() => new THREE.Object3D(), []);
+  useFrame(() => {
+    if (hemi.current) {
+      hemi.current.color.copy(blend.hemiSky);
+      hemi.current.groundColor.copy(blend.hemiGround);
+      hemi.current.intensity = blend.hemiIntensity;
+    }
+    if (dir.current) {
+      dir.current.color.copy(blend.dirColor);
+      dir.current.intensity = blend.dirIntensity;
+    }
+  });
+  return (
+    <>
+      <primitive object={target} position={[0, 0, -18]} />
+      <hemisphereLight ref={hemi} args={["#d6efff", "#b79a6c", 1.15]} />
+      <ambientLight intensity={0.25} color="#ffffff" />
+      <directionalLight
+        ref={dir}
+        castShadow
+        position={[-26, 46, 22]}
+        intensity={2.5}
+        shadow-mapSize-width={1024}
+        shadow-mapSize-height={1024}
+        shadow-camera-left={-22}
+        shadow-camera-right={22}
+        shadow-camera-top={26}
+        shadow-camera-bottom={-26}
+        shadow-camera-near={1}
+        shadow-camera-far={140}
+        shadow-bias={-0.0008}
+        target={target}
+      />
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Sea                                                                 */
+/* ------------------------------------------------------------------ */
+
+function Sea({ blend }: { blend: Blend }) {
+  const { camera } = useThree();
+  const uniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uDeep: { value: new THREE.Color(THEMES[0]!.seaDeep) },
+      uShallow: { value: new THREE.Color(THEMES[0]!.seaShallow) },
+      uFoam: { value: new THREE.Color(THEMES[0]!.foam) },
+      uFog: { value: new THREE.Color(THEMES[0]!.fog) },
+      uFogNear: { value: THEMES[0]!.fogNear },
+      uFogFar: { value: THEMES[0]!.fogFar },
+      uSun: { value: new THREE.Color(THEMES[0]!.sunGlow) },
+      uNight: { value: 0 },
+    }),
+    [],
+  );
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms,
+        fog: false,
+        vertexShader: `
+          uniform float uTime;
+          varying vec3 vWorld;
+          void main() {
+            vec3 p = position;
+            float wave = sin(p.x * 0.11 + uTime * 1.1) * 0.2 + sin(p.y * 0.16 - uTime * 0.85) * 0.16;
+            p.z += wave;
+            vWorld = (modelMatrix * vec4(p, 1.0)).xyz;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform vec3 uDeep;
+          uniform vec3 uShallow;
+          uniform vec3 uFoam;
+          uniform vec3 uFog;
+          uniform float uFogNear;
+          uniform float uFogFar;
+          uniform vec3 uSun;
+          uniform float uNight;
+          varying vec3 vWorld;
+
+          void main() {
+            vec2 p = vWorld.xz;
+            float w1 = sin(p.x * 0.16 + p.y * 0.06 + uTime * 1.15);
+            float w2 = sin(p.x * 0.07 - p.y * 0.2 + uTime * 0.8);
+            float w3 = sin((p.x + p.y) * 0.33 + uTime * 1.7);
+            float w = (w1 + w2 + w3) / 3.0;
+            vec3 col = mix(uDeep, uShallow, smoothstep(-0.35, 0.85, w) * 0.55 + 0.22);
+            float crest = smoothstep(0.6, 0.98, w);
+            float glint = pow(max(0.0, sin(p.x * 2.1 + uTime * 2.2) * sin(p.y * 1.7 - uTime * 1.9)), 6.0);
+            col += uSun * glint * (0.28 + uNight * 0.1);
+            col = mix(col, uFoam, crest * 0.42 + glint * 0.25);
+            float dist = length(vWorld - cameraPosition);
+            float f = smoothstep(uFogNear, uFogFar, dist);
+            col = mix(col, uFog, f);
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    [uniforms],
+  );
+  void camera;
+  useFrame((_, delta) => {
+    uniforms.uTime.value += Math.min(delta, 0.05);
+    uniforms.uDeep.value.copy(blend.seaDeep);
+    uniforms.uShallow.value.copy(blend.seaShallow);
+    uniforms.uFoam.value.copy(blend.foam);
+    uniforms.uFog.value.copy(blend.fog);
+    uniforms.uFogNear.value = blend.fogNear;
+    uniforms.uFogFar.value = blend.fogFar;
+    uniforms.uSun.value.copy(blend.sunGlow);
+    uniforms.uNight.value = blend.night;
+  });
+  return (
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[320, -0.08, -360]} material={material} frustumCulled={false}>
+      <planeGeometry args={[640, 900, 48, 48]} />
+    </mesh>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Road ribbon + terrain ribbons                                       */
+/* ------------------------------------------------------------------ */
+
+const ROAD_ROWS = 88;
+const Z_NEAR = 20;
+const Z_FAR = -244;
+const ROW_STEP = (Z_NEAR - Z_FAR) / (ROAD_ROWS - 1);
+
+function RoadRibbon() {
+  const geometry = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    const positions = new Float32Array(ROAD_ROWS * 2 * 3);
+    const uvs = new Float32Array(ROAD_ROWS * 2 * 2);
+    const indices: number[] = [];
+    for (let i = 0; i < ROAD_ROWS - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    return geo;
+  }, []);
+  const material = useMemo(() => {
+    const map = makeRoadTexture();
+    return new THREE.MeshStandardMaterial({ map, roughness: 0.86, metalness: 0.04 });
+  }, []);
+  const mesh = useRef<THREE.Mesh>(null);
+  useFrame(() => {
+    const pos = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const uv = geometry.getAttribute("uv") as THREE.BufferAttribute;
+    const pa = pos.array as Float32Array;
+    const ua = uv.array as Float32Array;
+    for (let i = 0; i < ROAD_ROWS; i++) {
+      const z = Z_NEAR - i * ROW_STEP;
+      const s = sim.distance - z;
+      const cx = roadOffset(s);
+      const y = roadLift(s);
+      const o = i * 6;
+      pa[o] = cx - ROAD_HALF;
+      pa[o + 1] = y;
+      pa[o + 2] = z;
+      pa[o + 3] = cx + ROAD_HALF;
+      pa[o + 4] = y;
+      pa[o + 5] = z;
+      const uo = i * 4;
+      ua[uo] = 0;
+      ua[uo + 1] = s / ROAD_TILE;
+      ua[uo + 2] = 1;
+      ua[uo + 3] = s / ROAD_TILE;
+    }
+    pos.needsUpdate = true;
+    uv.needsUpdate = true;
+  });
+  return <mesh ref={mesh} geometry={geometry} material={material} receiveShadow frustumCulled={false} />;
+}
+
+type TerrainSpec = {
+  columns: { dx: number; shade: number }[];
+  ys: (L: number, idx: number, dx: number) => number;
+};
+
+function makeTerrainGeometry(spec: TerrainSpec) {
+  const geo = new THREE.BufferGeometry();
+  const cols = spec.columns.length;
+  const positions = new Float32Array(ROAD_ROWS * cols * 3);
+  const colors = new Float32Array(ROAD_ROWS * cols * 3);
+  const indices: number[] = [];
+  for (let i = 0; i < ROAD_ROWS - 1; i++) {
+    for (let c = 0; c < cols - 1; c++) {
+      const a = i * cols + c;
+      const b = a + 1;
+      const d = a + cols;
+      const e = d + 1;
+      indices.push(a, b, d, b, e, d);
+    }
+  }
+  spec.columns.forEach((col, c) => {
+    for (let i = 0; i < ROAD_ROWS; i++) {
+      const o = (i * cols + c) * 3;
+      const shade = col.shade;
+      colors[o] = shade;
+      colors[o + 1] = shade;
+      colors[o + 2] = shade;
+    }
+  });
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  return geo;
+}
+
+function updateTerrain(geo: THREE.BufferGeometry, spec: TerrainSpec) {
+  const cols = spec.columns.length;
+  const pos = geo.getAttribute("position") as THREE.BufferAttribute;
+  const pa = pos.array as Float32Array;
+  for (let i = 0; i < ROAD_ROWS; i++) {
+    const z = Z_NEAR - i * ROW_STEP;
+    const s = sim.distance - z;
+    const cx = roadOffset(s);
+    const L = roadLift(s);
+    for (let c = 0; c < cols; c++) {
+      const col = spec.columns[c]!;
+      const o = (i * cols + c) * 3;
+      pa[o] = cx + col.dx;
+      pa[o + 1] = spec.ys(L, c, col.dx);
+      pa[o + 2] = z;
+    }
+  }
+  pos.needsUpdate = true;
+}
+
+function TerrainRibbon({ spec, color }: { spec: TerrainSpec; color: THREE.Color }) {
+  const geometry = useMemo(() => makeTerrainGeometry(spec), [spec]);
+  const material = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: "#ffffff",
+        vertexColors: true,
+        roughness: 0.95,
+        metalness: 0,
+      }),
+    [],
+  );
+  useFrame(() => {
+    updateTerrain(geometry, spec);
+    material.color.copy(color);
+  });
+  return <mesh geometry={geometry} material={material} receiveShadow frustumCulled={false} />;
+}
+
+function Terrains({ blend }: { blend: Blend }) {
+  const leftSpec = useMemo<TerrainSpec>(
+    () => ({
+      columns: [
+        { dx: -(ROAD_HALF + 130), shade: 0.72 },
+        { dx: -(ROAD_HALF + 38), shade: 0.9 },
+        { dx: -ROAD_HALF, shade: 1.0 },
+      ],
+      ys: (L, idx) => {
+        if (idx === 0) return L * 0.55 - 0.9;
+        if (idx === 1) return L - 0.28;
+        return L - 0.05;
+      },
+    }),
+    [],
+  );
+  const rightSpec = useMemo<TerrainSpec>(
+    () => ({
+      columns: [
+        { dx: ROAD_HALF, shade: 1.0 },
+        { dx: ROAD_HALF + 10, shade: 0.94 },
+        { dx: ROAD_HALF + 26, shade: 0.8 },
+        { dx: ROAD_HALF + 60, shade: 0.68 },
+      ],
+      ys: (L, idx) => {
+        if (idx === 0) return L - 0.08;
+        if (idx === 1) return L * 0.45 - 0.12;
+        if (idx === 2) return -0.25;
+        return -1.4;
+      },
+    }),
+    [],
+  );
+  const leftColor = useRef(new THREE.Color(THEMES[0]!.grass));
+  const rightColor = useRef(new THREE.Color(THEMES[0]!.sand));
+  useFrame(() => {
+    leftColor.current.copy(blend.grass);
+    rightColor.current.copy(blend.sand);
+  });
+  return (
+    <>
+      <TerrainRibbon spec={leftSpec} color={leftColor.current} />
+      <TerrainRibbon spec={rightSpec} color={rightColor.current} />
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Curbs + guardrails (instanced)                                      */
+/* ------------------------------------------------------------------ */
+
+function Curbs() {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  const spacing = 2.4;
+  const perSide = 98;
+  const count = perSide * 2;
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const colRed = useMemo(() => new THREE.Color("#e5322c"), []);
+  const colWhite = useMemo(() => new THREE.Color("#f4f6f8"), []);
+  useFrame(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const kBase = Math.floor((sim.distance + 12) / spacing);
+    for (let side = 0; side < 2; side++) {
+      const sign = side === 0 ? -1 : 1;
+      for (let i = 0; i < perSide; i++) {
+        const k = kBase + i;
+        const s = k * spacing;
+        const z = sim.distance - s;
+        const idx = side * perSide + i;
+        if (z > 20 || z < -212) {
+          dummy.position.set(0, -50, 0);
+          dummy.scale.set(0, 0, 0);
+        } else {
+          const cx = roadOffset(s) + sign * (ROAD_HALF + 0.18);
+          const y = roadLift(s) + 0.08;
+          dummy.position.set(cx, y, z);
+          dummy.rotation.set(0, roadYaw(s), 0);
+          dummy.scale.set(1, 1, 1);
+        }
+        dummy.updateMatrix();
+        mesh.setMatrixAt(idx, dummy.matrix);
+        mesh.setColorAt(idx, ((k % 2) + 2) % 2 === 0 ? colRed : colWhite);
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  });
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, count]} frustumCulled={false}>
+      <boxGeometry args={[0.4, 0.3, 2.05]} />
+      <meshStandardMaterial roughness={0.6} metalness={0.05} />
+    </instancedMesh>
+  );
+}
+
+function GuardRails() {
+  const posts = useRef<THREE.InstancedMesh>(null);
+  const rails = useRef<THREE.InstancedMesh>(null);
+  const spacing = 4;
+  const perSide = 58;
+  const count = perSide * 2;
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  useFrame(() => {
+    const pm = posts.current;
+    const rm = rails.current;
+    if (!pm || !rm) return;
+    const kBase = Math.floor((sim.distance + 16) / spacing);
+    for (let side = 0; side < 2; side++) {
+      const sign = side === 0 ? -1 : 1;
+      for (let i = 0; i < perSide; i++) {
+        const k = kBase + i;
+        const s = k * spacing;
+        const z = sim.distance - s;
+        const idx = side * perSide + i;
+        if (z > 20 || z < -224) {
+          dummy.position.set(0, -60, 0);
+          dummy.scale.set(0, 0, 0);
+          dummy.updateMatrix();
+          pm.setMatrixAt(idx, dummy.matrix);
+          rm.setMatrixAt(idx, dummy.matrix);
+          continue;
+        }
+        const cx = roadOffset(s) + sign * (ROAD_HALF + 0.62);
+        const base = roadLift(s) - 0.06;
+        dummy.rotation.set(0, roadYaw(s), 0);
+        dummy.position.set(cx, base + 0.36, z);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        pm.setMatrixAt(idx, dummy.matrix);
+        const sm = sim.distance - (s + spacing / 2);
+        const zm = sim.distance - (s + spacing / 2);
+        const cxm = roadOffset(sm) + sign * (ROAD_HALF + 0.62);
+        dummy.position.set(cxm, roadLift(sm) - 0.06 + 0.72, zm);
+        dummy.rotation.set(0, roadYaw(sm), 0);
+        dummy.scale.set(1, 1, 1.12);
+        dummy.updateMatrix();
+        rm.setMatrixAt(idx, dummy.matrix);
+      }
+    }
+    pm.instanceMatrix.needsUpdate = true;
+    rm.instanceMatrix.needsUpdate = true;
+  });
+  return (
+    <>
+      <instancedMesh ref={posts} args={[undefined, undefined, count]} frustumCulled={false} castShadow>
+        <boxGeometry args={[0.14, 0.72, 0.14]} />
+        <meshStandardMaterial color="#c7d0d8" roughness={0.45} metalness={0.55} />
+      </instancedMesh>
+      <instancedMesh ref={rails} args={[undefined, undefined, count]} frustumCulled={false}>
+        <boxGeometry args={[0.09, 0.24, 4.15]} />
+        <meshStandardMaterial color="#eef2f6" roughness={0.35} metalness={0.6} />
+      </instancedMesh>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Roadside props                                                      */
+/* ------------------------------------------------------------------ */
+
+function Roadside({ blend }: { blend: Blend }) {
+  const palmCount = 14;
+  const paraCount = 7;
+  const shopCount = 4;
+  const hotelCount = 3;
+  const lampCount = 10;
+
+  const palmRefs = useRef<(THREE.Group | null)[]>([]);
+  const paraRefs = useRef<(THREE.Group | null)[]>([]);
+  const shopRefs = useRef<(THREE.Group | null)[]>([]);
+  const hotelRefs = useRef<(THREE.Group | null)[]>([]);
+  const lampRefs = useRef<(THREE.Group | null)[]>([]);
+
+  const lampGlowMat = useMemo(() => new THREE.MeshBasicMaterial({ color: "#fff2c2", toneMapped: false }), []);
+  const haloMat = useMemo(
+    () =>
+      new THREE.SpriteMaterial({
+        map: softGlowTexture(),
+        color: "#ffe6a0",
+        transparent: true,
+        opacity: 0.2,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    [],
+  );
+
+  const paraColors = ["#ff5a7a", "#2fb7ff", "#ffd21a", "#39d98a", "#ff8a1a", "#b06bff", "#ff5a7a"];
+
+  useFrame(() => {
+    lampGlowMat.color.copy(blend.lampGlow);
+    haloMat.color.copy(blend.lampGlow);
+    haloMat.opacity = 0.08 + blend.night * 0.85;
+    hotelLitRef.value = blend.night;
+    void blend.windowLight;
+
+    /* palms */
+    const pSpace = 17;
+    const pBase = Math.floor((sim.distance - 12) / pSpace);
+    for (let i = 0; i < palmCount; i++) {
+      const g = palmRefs.current[i];
+      if (!g) continue;
+      const k = pBase + i;
+      const s = k * pSpace + hash1(k * 1.37) * 5;
+      const z = sim.distance - s;
+      if (z > 16 || z < -224) {
+        g.visible = false;
+        continue;
+      }
+      g.visible = true;
+      const L = roadLift(s);
+      const right = hash1(k * 3.11) > 0.32;
+      let x: number;
+      let y: number;
+      if (right) {
+        const dx = 3.4 + hash1(k * 5.7) * 7;
+        x = roadOffset(s) + ROAD_HALF + dx;
+        y = beachY(dx, L);
+      } else {
+        const dx = 4.2 + hash1(k * 5.7) * 5;
+        x = roadOffset(s) - ROAD_HALF - dx;
+        y = leftY(dx, L) - 0.15;
+      }
+      g.position.set(x, y, z);
+      const sc = 0.85 + hash1(k * 7.9) * 0.55;
+      g.scale.set(sc * (right ? 1 : -1), sc, sc);
+      g.rotation.y = roadYaw(s) + hash1(k * 2.3) * 1.2;
+    }
+
+    /* parasols on the beach */
+    const paraSpace = 21;
+    const paraBase = Math.floor((sim.distance - 10) / paraSpace);
+    for (let i = 0; i < paraCount; i++) {
+      const g = paraRefs.current[i];
+      if (!g) continue;
+      const k = paraBase + i;
+      const s = k * paraSpace + hash1(k * 4.7) * 8;
+      const z = sim.distance - s;
+      if (z > 14 || z < -150) {
+        g.visible = false;
+        continue;
+      }
+      g.visible = true;
+      const dx = 5.5 + hash1(k * 6.1) * 9;
+      const L = roadLift(s);
+      g.position.set(roadOffset(s) + ROAD_HALF + dx, beachY(dx, L) + 0.02, z);
+      g.rotation.y = hash1(k * 9.1) * 6;
+    }
+
+    /* shops on the land side */
+    const shopSpace = 36;
+    const shopBase = Math.floor((sim.distance + 20) / shopSpace);
+    for (let i = 0; i < shopCount; i++) {
+      const g = shopRefs.current[i];
+      if (!g) continue;
+      const k = shopBase + i;
+      const s = k * shopSpace + hash1(k * 2.9) * 10;
+      const z = sim.distance - s;
+      if (z > 24 || z < -200) {
+        g.visible = false;
+        continue;
+      }
+      g.visible = true;
+      const dx = 10 + hash1(k * 4.3) * 6;
+      const L = roadLift(s);
+      g.position.set(roadOffset(s) - ROAD_HALF - dx, leftY(dx, L) + 0.28, z);
+      g.rotation.y = -Math.PI / 2 + roadYaw(s) * 0.6;
+    }
+
+    /* hotels behind the shops */
+    const hotelSpace = 66;
+    const hotelBase = Math.floor((sim.distance + 30) / hotelSpace);
+    for (let i = 0; i < hotelCount; i++) {
+      const g = hotelRefs.current[i];
+      if (!g) continue;
+      const k = hotelBase + i;
+      const s = k * hotelSpace + hash1(k * 3.7) * 14;
+      const z = sim.distance - s;
+      if (z > 30 || z < -190) {
+        g.visible = false;
+        continue;
+      }
+      g.visible = true;
+      const dx = 26 + hash1(k * 5.1) * 10;
+      const L = roadLift(s);
+      g.position.set(roadOffset(s) - ROAD_HALF - dx, leftY(dx, L) + 0.4, z);
+      g.rotation.y = -Math.PI / 2 + (hash1(k * 7.7) - 0.5) * 0.3;
+    }
+
+    /* street lamps: left every 24m, right offset 12m */
+    const lampSpace = 24;
+    const lampBase = Math.floor((sim.distance - 12) / lampSpace);
+    for (let i = 0; i < lampCount; i++) {
+      const g = lampRefs.current[i];
+      if (!g) continue;
+      const leftSide = i % 2 === 0;
+      const k = lampBase + i;
+      const s = k * lampSpace + (leftSide ? 0 : lampSpace * 0.5);
+      const z = sim.distance - s;
+      if (z > 14 || z < -150) {
+        g.visible = false;
+        continue;
+      }
+      g.visible = true;
+      const L = roadLift(s);
+      if (leftSide) {
+        g.position.set(roadOffset(s) - ROAD_HALF - 1.3, L - 0.05, z);
+      } else {
+        g.position.set(roadOffset(s) + ROAD_HALF + 1.3, beachY(1.3, L) + 0.02, z);
+      }
+      g.rotation.y = roadYaw(s);
+    }
+  });
+
+  return (
+    <>
+      {Array.from({ length: palmCount }, (_, i) => (
+        <group
+          key={`palm-${i}`}
+          ref={(g) => {
+            palmRefs.current[i] = g;
+          }}
+          visible={false}
+        >
+          <PalmTree scale={1} tone={i % 3} />
+        </group>
+      ))}
+      {Array.from({ length: paraCount }, (_, i) => (
+        <group
+          key={`para-${i}`}
+          ref={(g) => {
+            paraRefs.current[i] = g;
+          }}
+          visible={false}
+        >
+          <Parasol color={paraColors[i % paraColors.length] ?? "#ff5a7a"} />
+        </group>
+      ))}
+      {Array.from({ length: shopCount }, (_, i) => (
+        <group
+          key={`shop-${i}`}
+          ref={(g) => {
+            shopRefs.current[i] = g;
+          }}
+          visible={false}
+        >
+          <ShopBuilding variant={i} />
+        </group>
+      ))}
+      {Array.from({ length: hotelCount }, (_, i) => (
+        <group
+          key={`hotel-${i}`}
+          ref={(g) => {
+            hotelRefs.current[i] = g;
+          }}
+          visible={false}
+        >
+          <HotelBuilding variant={i} />
+        </group>
+      ))}
+      {Array.from({ length: lampCount }, (_, i) => (
+        <group
+          key={`lamp-${i}`}
+          ref={(g) => {
+            lampRefs.current[i] = g;
+          }}
+          visible={false}
+        >
+          <StreetLamp side={i % 2 === 0 ? 1 : -1} glowMat={lampGlowMat} haloMat={haloMat} />
+        </group>
+      ))}
+    </>
+  );
+}
+
+function leftY(distFromEdge: number, L: number) {
+  if (distFromEdge <= 38) return L - 0.05 - (distFromEdge / 38) * 0.23;
+  const t = Math.min(1, (distFromEdge - 38) / 92);
+  return L - 0.28 + (L * 0.55 - 0.9 - (L - 0.28)) * t;
+}
+
+function beachY(distFromEdge: number, L: number) {
+  const inner = L - 0.08;
+  const mid = L * 0.45 - 0.12;
+  if (distFromEdge <= 10) return inner + (mid - inner) * (distFromEdge / 10);
+  if (distFromEdge <= 26) return mid + (-0.25 - mid) * ((distFromEdge - 10) / 16);
+  const t = Math.min(1, (distFromEdge - 26) / 34);
+  return -0.25 + (-1.4 + 0.25) * t;
+}
+
+/* ------------------------------------------------------------------ */
+/* Checkpoint arch + islands + boats                                   */
+/* ------------------------------------------------------------------ */
+
+function CheckpointArch() {
+  const group = useRef<THREE.Group>(null);
+  useFrame(() => {
+    const g = group.current;
+    if (!g) return;
+    if (sim.status !== "play") {
+      g.visible = false;
+      return;
+    }
+    const s = sim.nextCp;
+    const z = sim.distance - s;
+    g.visible = z < 18 && z > -190;
+    g.position.set(roadOffset(s), roadLift(s), z);
+    g.rotation.y = roadYaw(s);
+  });
+  const span = (ROAD_HALF + 1.15) * 2;
+  return (
+    <group ref={group} visible={false}>
+      <ArchGate span={span} night={0.4} />
+    </group>
+  );
+}
+
+function Islands({ blend }: { blend: Blend }) {
+  const mat = useMemo(() => new THREE.MeshBasicMaterial({ color: "#7fa7c9", fog: true }), []);
+  const items = useMemo(
+    () => [
+      { x: -170, z: -430, r: 70, h: 26 },
+      { x: -40, z: -470, r: 90, h: 34 },
+      { x: 150, z: -460, r: 80, h: 24 },
+      { x: 320, z: -400, r: 100, h: 30 },
+    ],
+    [],
+  );
+  useFrame(() => {
+    mat.color.copy(blend.skyHorizon).lerp(blend.skyMid, 0.55).multiplyScalar(0.86);
+  });
+  return (
+    <>
+      {items.map((it, i) => (
+        <mesh key={i} position={[it.x, -0.3, it.z]} material={mat} scale={[1, it.h / it.r, 1]}>
+          <coneGeometry args={[it.r, it.r, 7]} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
+function Boats({ blend }: { blend: Blend }) {
+  const refs = useRef<(THREE.Group | null)[]>([]);
+  const colors = ["#e5322c", "#2f7df6", "#ffd21a"];
+  const spots = useMemo(
+    () => [
+      { x: 70, z: -70 },
+      { x: 120, z: -130 },
+      { x: 48, z: -150 },
+    ],
+    [],
+  );
+  useFrame(({ clock }) => {
+    refs.current.forEach((g, i) => {
+      if (!g) return;
+      const spot = spots[i];
+      if (!spot) return;
+      const t = clock.elapsedTime;
+      g.position.set(spot.x + Math.sin(t * 0.05 + i) * 8, -0.3 + Math.sin(t * 1.1 + i) * 0.16, spot.z);
+      g.rotation.z = Math.sin(t * 0.9 + i) * 0.05;
+      g.rotation.y = 0.4 + Math.sin(t * 0.07 + i) * 0.3;
+    });
+    void blend;
+  });
+  return (
+    <>
+      {spots.map((_, i) => (
+        <group
+          key={i}
+          ref={(g) => {
+            refs.current[i] = g;
+          }}
+        >
+          <Sailboat color={colors[i] ?? "#e5322c"} />
+        </group>
+      ))}
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* World root                                                          */
+/* ------------------------------------------------------------------ */
+
+export function World() {
+  const blend = useMemo(() => createBlend(), []);
+  useFrame((_, delta) => {
+    updateBlend(blend, sim.theme, Math.min(delta, 0.05));
+  });
+  return (
+    <>
+      <Atmosphere blend={blend} />
+      <Lights blend={blend} />
+      <SkyDome blend={blend} />
+      <SunSprite blend={blend} />
+      <Clouds blend={blend} />
+      <Islands blend={blend} />
+      <Sea blend={blend} />
+      <Boats blend={blend} />
+      <Terrains blend={blend} />
+      <RoadRibbon />
+      <Curbs />
+      <GuardRails />
+      <Roadside blend={blend} />
+      <CheckpointArch />
+    </>
+  );
+}
+
+export { CHECKPOINT_GAP };

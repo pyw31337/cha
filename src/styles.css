@@ -22,8 +22,212 @@
   html,
   body {
     height: 100%;
+    margin: 0;
     background: var(--color-bg);
     color: var(--color-fg);
     font-family: var(--font-sans);
+    overscroll-behavior: none;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* ---------------- arcade buttons ---------------- */
+.arcade-btn {
+  border: 4px solid #1a120c;
+  box-shadow: 0 6px 0 #1a120c;
+  transition: transform 80ms ease, box-shadow 80ms ease, filter 120ms ease;
+}
+.arcade-btn:hover {
+  filter: brightness(1.05);
+}
+.arcade-btn:active {
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 #1a120c;
+}
+
+/* ---------------- title ---------------- */
+.title-glow {
+  animation: title-bob 2.6s ease-in-out infinite alternate;
+}
+@keyframes title-bob {
+  from {
+    transform: translateY(0) rotate(-1deg);
+  }
+  to {
+    transform: translateY(-6px) rotate(1deg);
+  }
+}
+
+.toast-pop {
+  animation: toast-in 1.8s ease forwards;
+}
+@keyframes toast-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.9);
+  }
+  10% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+/* ---------------- callouts ---------------- */
+.callout {
+  -webkit-text-stroke: 8px #14181d;
+  paint-order: stroke fill;
+  filter: drop-shadow(0 6px 0 rgba(0, 0, 0, 0.35));
+  animation: callout-pop 0.95s cubic-bezier(0.2, 0.9, 0.3, 1.2) forwards;
+  will-change: transform, opacity;
+}
+.callout-crash {
+  -webkit-text-stroke: 9px #3a0606;
+  filter: drop-shadow(0 8px 0 rgba(0, 0, 0, 0.45));
+}
+.callout-cp {
+  -webkit-text-stroke: 8px #062f52;
+  animation-duration: 1.6s;
+}
+.callout-turbo {
+  -webkit-text-stroke: 8px #5a2200;
+  animation-duration: 1.05s;
+}
+.callout-smash {
+  -webkit-text-stroke: 8px #43104a;
+}
+.callout-big {
+  -webkit-text-stroke: 9px #4a0a06;
+  filter: drop-shadow(0 8px 0 rgba(0, 0, 0, 0.4));
+}
+@keyframes callout-pop {
+  0% {
+    transform: translate(-50%, 0) scale(0.3);
+    opacity: 0;
+  }
+  16% {
+    transform: translate(-50%, -10px) scale(1.22);
+    opacity: 1;
+  }
+  30% {
+    transform: translate(-50%, -4px) scale(1);
+  }
+  76% {
+    opacity: 1;
+    transform: translate(-50%, -14px) scale(1.03);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -38px) scale(0.92);
+  }
+}
+
+/* ---------------- combo badge ---------------- */
+.combo-badge {
+  animation: badge-pop 0.26s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+@keyframes badge-pop {
+  0% {
+    transform: scale(0.6) rotate(-6deg);
+  }
+  60% {
+    transform: scale(1.18) rotate(2deg);
+  }
+  100% {
+    transform: scale(1) rotate(0);
+  }
+}
+
+/* ---------------- turbo / fuel overlays ---------------- */
+.speedlines {
+  background: repeating-conic-gradient(
+    from 0deg at 50% 46%,
+    rgba(255, 255, 255, 0) 0deg 3deg,
+    rgba(215, 242, 255, 0.36) 3.3deg 3.8deg,
+    rgba(255, 255, 255, 0) 4.1deg 6.6deg
+  );
+  -webkit-mask-image: radial-gradient(ellipse at 50% 46%, transparent 32%, rgba(0, 0, 0, 0.92) 76%, #000 100%);
+  mask-image: radial-gradient(ellipse at 50% 46%, transparent 32%, rgba(0, 0, 0, 0.92) 76%, #000 100%);
+  animation: speed-zoom 0.3s linear infinite;
+  opacity: 0.95;
+}
+@keyframes speed-zoom {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.14);
+  }
+}
+.turbo-vignette {
+  box-shadow: inset 0 0 90px 18px rgba(255, 140, 30, 0.42);
+  animation: turbo-pulse 0.35s ease-in-out infinite alternate;
+}
+@keyframes turbo-pulse {
+  from {
+    opacity: 0.7;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.fuel-vignette {
+  box-shadow: inset 0 0 110px 26px rgba(255, 40, 30, 0.42);
+  animation: fuel-pulse 0.7s ease-in-out infinite alternate;
+}
+@keyframes fuel-pulse {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 0.95;
+  }
+}
+
+.fx-flash {
+  background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.9), rgba(255, 225, 120, 0.35) 55%, transparent 80%);
+  animation: fx-flash 0.55s ease-out forwards;
+}
+@keyframes fx-flash {
+  0% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---------------- result ---------------- */
+.result-pop {
+  animation: result-in 0.42s cubic-bezier(0.2, 1.25, 0.4, 1) both;
+}
+@keyframes result-in {
+  0% {
+    opacity: 0;
+    transform: translateY(26px) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.bounce-badge {
+  animation: bounce-badge 0.9s ease-in-out infinite alternate;
+}
+@keyframes bounce-badge {
+  from {
+    transform: translateY(0) rotate(-3deg);
+  }
+  to {
+    transform: translateY(-4px) rotate(3deg);
   }
 }
