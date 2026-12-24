@@ -13,38 +13,122 @@ type PaintOpts = {
   transparent?: boolean;
   flatShading?: boolean;
   side?: THREE.Side;
+  map?: THREE.Texture | null;
+  emissiveMap?: THREE.Texture | null;
 };
 
-const paintCache = new Map<string, THREE.MeshStandardMaterial>();
+/* ------------------------------------------------------------------ */
+/* Ink-cartoon cel shading: 4-step gradient ramp + inverted hull ink   */
+/* ------------------------------------------------------------------ */
+
+let _toonGrad: THREE.DataTexture | null = null;
+
+/** 4-band cel-shading ramp shared by every MeshToonMaterial. */
+export function toonGradient() {
+  if (!_toonGrad) {
+    const data = new Uint8Array([72, 140, 205, 255]);
+    const tex = new THREE.DataTexture(data, data.length, 1, THREE.RedFormat);
+    tex.minFilter = THREE.NearestFilter;
+    tex.magFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    _toonGrad = tex;
+  }
+  return _toonGrad;
+}
+
+export const INK_COLOR = "#101016";
+
+const outlineCache = new Map<number, THREE.MeshBasicMaterial>();
+
+/**
+ * Inverted-hull ink outline material. The vertex shader pushes every vertex
+ * along its normal; rendered BackSide it forms a bold charcoal ink silhouette.
+ */
+export function inkOutlineMaterial(thickness: number) {
+  const key = Math.round(thickness * 1000) / 1000;
+  let mat = outlineCache.get(key);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({
+      color: INK_COLOR,
+      side: THREE.BackSide,
+      toneMapped: false,
+    });
+    mat.fog = true;
+    const t = key;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uInk = { value: t };
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nuniform float uInk;")
+        .replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\n vec3 inkN = length(normal) > 0.001 ? normalize(normal) : vec3(0.0);\n transformed += inkN * uInk;",
+        );
+    };
+    mat.customProgramCacheKey = () => `ink-hull-${key}`;
+    outlineCache.set(key, mat);
+  }
+  return mat;
+}
+
+const paintCache = new Map<string, THREE.MeshToonMaterial>();
 
 export function paint(color: string, opts: PaintOpts = {}) {
   const key = [
     color,
-    opts.roughness ?? 0.62,
-    opts.metalness ?? 0.08,
     opts.emissive ?? "",
     opts.emissiveIntensity ?? 0,
     opts.opacity ?? 1,
     opts.transparent ? 1 : 0,
-    opts.flatShading ? 1 : 0,
     opts.side ?? THREE.FrontSide,
+    opts.map ? 1 : 0,
+    opts.emissiveMap ? 1 : 0,
   ].join("|");
   let mat = paintCache.get(key);
   if (!mat) {
-    mat = new THREE.MeshStandardMaterial({
+    mat = new THREE.MeshToonMaterial({
       color,
-      roughness: opts.roughness ?? 0.62,
-      metalness: opts.metalness ?? 0.08,
+      gradientMap: toonGradient(),
       emissive: new THREE.Color(opts.emissive ?? "#000000"),
       emissiveIntensity: opts.emissiveIntensity ?? 0,
       transparent: opts.transparent ?? (opts.opacity !== undefined && opts.opacity < 1),
       opacity: opts.opacity ?? 1,
-      flatShading: opts.flatShading ?? false,
       side: opts.side ?? THREE.FrontSide,
+      map: opts.map ?? null,
+      emissiveMap: opts.emissiveMap ?? null,
     });
+    mat.userData.cacheKey = key;
     paintCache.set(key, mat);
   }
   return mat;
+}
+
+/** Fresh toon material (not shared) for meshes that need their own maps/emissive. */
+export function toonMaterial(opts: {
+  color?: string;
+  map?: THREE.Texture | null;
+  emissive?: string;
+  emissiveMap?: THREE.Texture | null;
+  emissiveIntensity?: number;
+  vertexColors?: boolean;
+  opacity?: number;
+  transparent?: boolean;
+  side?: THREE.Side;
+  roughness?: number;
+  metalness?: number;
+}) {
+  return new THREE.MeshToonMaterial({
+    color: opts.color ?? "#ffffff",
+    gradientMap: toonGradient(),
+    map: opts.map ?? null,
+    emissive: new THREE.Color(opts.emissive ?? "#000000"),
+    emissiveMap: opts.emissiveMap ?? null,
+    emissiveIntensity: opts.emissiveIntensity ?? 0,
+    vertexColors: opts.vertexColors ?? false,
+    transparent: opts.transparent ?? (opts.opacity !== undefined && opts.opacity < 1),
+    opacity: opts.opacity ?? 1,
+    side: opts.side ?? THREE.FrontSide,
+  });
 }
 
 const glowCache = new Map<string, THREE.MeshBasicMaterial>();
@@ -288,4 +372,8 @@ export const SPARK_PALETTE = [
   "#ff5aa8", // 5 confetti pink
   "#7dff8a", // 6 fuel green
   "#c78bff", // 7 violet
+  "#16161f", // 8 ink splat
+  "#ff3b1a", // 9 hot red-orange
+  "#ff2fa0", // 10 neon pink
+  "#39e6ff", // 11 neon cyan
 ];

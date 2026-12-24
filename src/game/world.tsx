@@ -9,7 +9,7 @@ import {
   roadYaw,
   sim,
 } from "@/game/sim";
-import { THEMES, softGlowTexture, sunGlowTexture } from "@/game/theme3d";
+import { THEMES, softGlowTexture, sunGlowTexture, toonGradient, toonMaterial } from "@/game/theme3d";
 import {
   ArchGate,
   CloudPuff,
@@ -112,16 +112,55 @@ function makeRoadTexture() {
   c.height = h;
   const g = c.getContext("2d");
   if (g) {
-    g.fillStyle = "#3c4047";
+    g.fillStyle = "#444a54";
     g.fillRect(0, 0, w, h);
+    // rough brush sweeps (ink-wash asphalt)
+    for (let i = 0; i < 46; i++) {
+      const y0 = Math.random() * h;
+      const x0 = Math.random() * w;
+      const len = 40 + Math.random() * 150;
+      const th = 6 + Math.random() * 22;
+      const dark = Math.random() < 0.55;
+      g.strokeStyle = dark
+        ? `rgba(20,22,28,${0.1 + Math.random() * 0.16})`
+        : `rgba(150,160,176,${0.06 + Math.random() * 0.12})`;
+      g.lineWidth = th;
+      g.lineCap = "round";
+      g.beginPath();
+      g.moveTo(x0, y0);
+      g.quadraticCurveTo(x0 + len * 0.5, y0 + (Math.random() - 0.5) * 30, x0 + len, y0 + (Math.random() - 0.5) * 16);
+      g.stroke();
+    }
     // asphalt speckle
     for (let i = 0; i < 9000; i++) {
-      const shade = 45 + Math.floor(Math.random() * 55);
+      const shade = 45 + Math.floor(Math.random() * 70);
       g.fillStyle = `rgba(${shade},${shade + 2},${shade + 6},${0.22 + Math.random() * 0.3})`;
       const x = Math.random() * w;
       const y = Math.random() * h;
-      const s = 1 + Math.random() * 2.2;
+      const s = 1 + Math.random() * 2.4;
       g.fillRect(x, y, s, s);
+    }
+    // halftone dot clusters in the shadows
+    for (let i = 0; i < 2600; i++) {
+      const x = Math.random() * w;
+      const y = Math.random() * h;
+      const edge = Math.min(x, w - x) / w;
+      const r = 0.7 + Math.random() * 1.6 + (0.2 - Math.min(0.2, edge)) * 9;
+      g.fillStyle = `rgba(12,13,18,${0.12 + Math.random() * 0.22})`;
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+    }
+    // ink scratches
+    g.strokeStyle = "rgba(10,11,15,0.42)";
+    for (let i = 0; i < 70; i++) {
+      g.lineWidth = 0.8 + Math.random() * 1.8;
+      const x0 = Math.random() * w;
+      const y0 = Math.random() * h;
+      g.beginPath();
+      g.moveTo(x0, y0);
+      g.lineTo(x0 + (Math.random() - 0.5) * 60, y0 + 14 + Math.random() * 46);
+      g.stroke();
     }
     // faint darker tire tracks along each lane center
     const half = ROAD_HALF;
@@ -131,20 +170,23 @@ function makeRoadTexture() {
         const u = toU(lane * 2.45 + off);
         const grad = g.createLinearGradient(u - 18, 0, u + 18, 0);
         grad.addColorStop(0, "rgba(0,0,0,0)");
-        grad.addColorStop(0.5, "rgba(18,20,24,0.26)");
+        grad.addColorStop(0.5, "rgba(18,20,24,0.3)");
         grad.addColorStop(1, "rgba(0,0,0,0)");
         g.fillStyle = grad;
         g.fillRect(u - 18, 0, 36, h);
       }
     }
-    // dashed white lane dividers at ±0.5 and ±1.5 lanes
+    // dashed white lane dividers at ±0.5 and ±1.5 lanes (rough wobbly brush edges)
     const dashH = h * 0.26;
     const dashGap = h * 0.24;
     for (const bx of [-1.5 * 2.45, -0.5 * 2.45, 0.5 * 2.45, 1.5 * 2.45]) {
       const u = toU(bx);
-      g.fillStyle = "rgba(246,248,252,0.94)";
+      g.fillStyle = "rgba(250,250,246,0.96)";
       for (let y = 0; y < h; y += dashH + dashGap) {
-        g.fillRect(u - 4.5, y, 9, dashH);
+        for (let k = 0; k < dashH; k += 6) {
+          const wob = Math.sin((y + k) * 0.09) * 1.4;
+          g.fillRect(u - 5 + wob, y + k, 10 + (Math.random() - 0.5) * 2, 7);
+        }
       }
     }
     // solid yellow edge lines at ±2.5 lanes
@@ -153,16 +195,59 @@ function makeRoadTexture() {
       const u = toU(bx);
       g.fillRect(u - 5, 0, 10, h);
     }
-    // subtle transverse seams
-    g.fillStyle = "rgba(15,17,20,0.25)";
-    g.fillRect(0, 0, w, 3);
-    g.fillRect(0, h / 2, w, 2);
+    // bold ink gutters along the road shoulders
+    g.fillStyle = "#0d0e13";
+    g.fillRect(0, 0, 7, h);
+    g.fillRect(w - 7, 0, 7, h);
+    g.fillRect(0, 0, w, 4);
+    g.fillRect(0, h - 4, w, 4);
+    g.fillRect(0, h / 2 - 2, w, 4);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = 4;
+  return tex;
+}
+
+let _halftoneTex: THREE.CanvasTexture | null = null;
+function halftoneTexture() {
+  if (_halftoneTex) return _halftoneTex;
+  const s = 128;
+  const c = document.createElement("canvas");
+  c.width = s;
+  c.height = s;
+  const g = c.getContext("2d");
+  if (g) {
+    g.fillStyle = "#f2f2f2";
+    g.fillRect(0, 0, s, s);
+    // halftone dots + rough ink hatch strokes
+    for (let y = 8; y < s; y += 16) {
+      for (let x = (y / 16) % 2 === 0 ? 8 : 16; x < s; x += 16) {
+        g.fillStyle = "rgba(70,70,78,0.55)";
+        g.beginPath();
+        g.arc(x, y, 2.6, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+    g.strokeStyle = "rgba(40,42,50,0.35)";
+    for (let i = 0; i < 26; i++) {
+      g.lineWidth = 0.8 + Math.random() * 1.6;
+      const x = Math.random() * s;
+      const y = Math.random() * s;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + (Math.random() - 0.5) * 26, y + (Math.random() - 0.5) * 26);
+      g.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 2;
+  _halftoneTex = tex;
   return tex;
 }
 
@@ -447,11 +532,20 @@ function Sea({ blend }: { blend: Blend }) {
             float w2 = sin(p.x * 0.07 - p.y * 0.2 + uTime * 0.8);
             float w3 = sin((p.x + p.y) * 0.33 + uTime * 1.7);
             float w = (w1 + w2 + w3) / 3.0;
-            vec3 col = mix(uDeep, uShallow, smoothstep(-0.35, 0.85, w) * 0.55 + 0.22);
+            // 4-band cel shading
+            float band = floor(clamp(w * 0.5 + 0.5, 0.0, 0.999) * 4.0) / 3.0;
+            vec3 col = mix(uDeep, uShallow, 0.12 + band * 0.78);
+            // halftone dots in the shadow bands
+            vec2 hp = fract(vWorld.xz * 0.85) - 0.5;
+            float dots = smoothstep(0.36, 0.24, length(hp));
+            col = mix(col, col * 0.7, dots * (1.0 - band) * 0.6);
             float crest = smoothstep(0.6, 0.98, w);
+            // rough ink line tracing the wave crests
+            float inkLine = smoothstep(0.76, 0.8, w) * (1.0 - smoothstep(0.8, 0.86, w));
             float glint = pow(max(0.0, sin(p.x * 2.1 + uTime * 2.2) * sin(p.y * 1.7 - uTime * 1.9)), 6.0);
             col += uSun * glint * (0.28 + uNight * 0.1);
-            col = mix(col, uFoam, crest * 0.42 + glint * 0.25);
+            col = mix(col, uFoam, crest * 0.4 + glint * 0.22);
+            col = mix(col, uDeep * 0.28, inkLine * 0.8);
             float dist = length(vWorld - cameraPosition);
             float f = smoothstep(uFogNear, uFogFar, dist);
             col = mix(col, uFog, f);
@@ -494,6 +588,8 @@ function RoadRibbon() {
     const geo = new THREE.BufferGeometry();
     const positions = new Float32Array(ROAD_ROWS * 2 * 3);
     const uvs = new Float32Array(ROAD_ROWS * 2 * 2);
+    const normals = new Float32Array(ROAD_ROWS * 2 * 3);
+    for (let i = 0; i < ROAD_ROWS * 2; i++) normals[i * 3 + 1] = 1;
     const indices: number[] = [];
     for (let i = 0; i < ROAD_ROWS - 1; i++) {
       const a = i * 2;
@@ -503,14 +599,12 @@ function RoadRibbon() {
       indices.push(a, b, c, b, d, c);
     }
     geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
     geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(indices);
     return geo;
   }, []);
-  const material = useMemo(() => {
-    const map = makeRoadTexture();
-    return new THREE.MeshStandardMaterial({ map, roughness: 0.86, metalness: 0.04 });
-  }, []);
+  const material = useMemo(() => toonMaterial({ map: makeRoadTexture() }), []);
   const mesh = useRef<THREE.Mesh>(null);
   useFrame(() => {
     const pos = geometry.getAttribute("position") as THREE.BufferAttribute;
@@ -537,6 +631,10 @@ function RoadRibbon() {
     }
     pos.needsUpdate = true;
     uv.needsUpdate = true;
+    const f = sim.feverMix;
+    material.emissive.setRGB(1, 0.32, 0.05);
+    material.emissiveIntensity = f * 0.35;
+    material.color.setRGB(1 + f * 0.12, 1 - f * 0.02, 1 - f * 0.12);
   });
   return <mesh ref={mesh} geometry={geometry} material={material} receiveShadow frustumCulled={false} />;
 }
@@ -551,6 +649,9 @@ function makeTerrainGeometry(spec: TerrainSpec) {
   const cols = spec.columns.length;
   const positions = new Float32Array(ROAD_ROWS * cols * 3);
   const colors = new Float32Array(ROAD_ROWS * cols * 3);
+  const uvs = new Float32Array(ROAD_ROWS * cols * 2);
+  const normals = new Float32Array(ROAD_ROWS * cols * 3);
+  for (let i = 0; i < ROAD_ROWS * cols; i++) normals[i * 3 + 1] = 1;
   const indices: number[] = [];
   for (let i = 0; i < ROAD_ROWS - 1; i++) {
     for (let c = 0; c < cols - 1; c++) {
@@ -572,6 +673,8 @@ function makeTerrainGeometry(spec: TerrainSpec) {
   });
   geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   return geo;
 }
@@ -579,7 +682,9 @@ function makeTerrainGeometry(spec: TerrainSpec) {
 function updateTerrain(geo: THREE.BufferGeometry, spec: TerrainSpec) {
   const cols = spec.columns.length;
   const pos = geo.getAttribute("position") as THREE.BufferAttribute;
+  const uv = geo.getAttribute("uv") as THREE.BufferAttribute;
   const pa = pos.array as Float32Array;
+  const ua = uv.array as Float32Array;
   for (let i = 0; i < ROAD_ROWS; i++) {
     const z = Z_NEAR - i * ROW_STEP;
     const s = sim.distance - z;
@@ -591,26 +696,31 @@ function updateTerrain(geo: THREE.BufferGeometry, spec: TerrainSpec) {
       pa[o] = cx + col.dx;
       pa[o + 1] = spec.ys(L, c, col.dx);
       pa[o + 2] = z;
+      const uo = (i * cols + c) * 2;
+      ua[uo] = c * 1.5;
+      ua[uo + 1] = s / 14;
     }
   }
   pos.needsUpdate = true;
+  uv.needsUpdate = true;
 }
 
 function TerrainRibbon({ spec, color }: { spec: TerrainSpec; color: THREE.Color }) {
   const geometry = useMemo(() => makeTerrainGeometry(spec), [spec]);
   const material = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
-        color: "#ffffff",
+      toonMaterial({
         vertexColors: true,
-        roughness: 0.95,
-        metalness: 0,
+        map: halftoneTexture(),
       }),
     [],
   );
   useFrame(() => {
     updateTerrain(geometry, spec);
     material.color.copy(color);
+    const f = sim.feverMix;
+    material.emissive.setRGB(1, 0.3, 0.06);
+    material.emissiveIntensity = f * 0.3;
   });
   return <mesh geometry={geometry} material={material} receiveShadow frustumCulled={false} />;
 }
@@ -706,7 +816,7 @@ function Curbs() {
   return (
     <instancedMesh ref={ref} args={[undefined, undefined, count]} frustumCulled={false}>
       <boxGeometry args={[0.4, 0.3, 2.05]} />
-      <meshStandardMaterial roughness={0.6} metalness={0.05} />
+      <meshToonMaterial gradientMap={toonGradient()} />
     </instancedMesh>
   );
 }
@@ -762,11 +872,11 @@ function GuardRails() {
     <>
       <instancedMesh ref={posts} args={[undefined, undefined, count]} frustumCulled={false} castShadow>
         <boxGeometry args={[0.14, 0.72, 0.14]} />
-        <meshStandardMaterial color="#c7d0d8" roughness={0.45} metalness={0.55} />
+        <meshToonMaterial gradientMap={toonGradient()} color="#c7d0d8" />
       </instancedMesh>
       <instancedMesh ref={rails} args={[undefined, undefined, count]} frustumCulled={false}>
         <boxGeometry args={[0.09, 0.24, 4.15]} />
-        <meshStandardMaterial color="#eef2f6" roughness={0.35} metalness={0.6} />
+        <meshToonMaterial gradientMap={toonGradient()} color="#eef2f6" />
       </instancedMesh>
     </>
   );
@@ -1106,6 +1216,17 @@ export function World() {
   const blend = useMemo(() => createBlend(), []);
   useFrame((_, delta) => {
     updateBlend(blend, sim.theme, Math.min(delta, 0.05));
+    const f = sim.feverMix;
+    if (f > 0.002) {
+      tmpColor.set("#ff6a2a");
+      blend.fog.lerp(tmpColor, f * 0.45);
+      tmpColor.set("#ffb23a");
+      blend.skyHorizon.lerp(tmpColor, f * 0.42);
+      tmpColor.set("#ff4a6a");
+      blend.skyMid.lerp(tmpColor, f * 0.24);
+      tmpColor.set("#ff8a3a");
+      blend.hemiGround.lerp(tmpColor, f * 0.35);
+    }
   });
   return (
     <>
