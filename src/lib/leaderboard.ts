@@ -3,9 +3,13 @@
 /* ------------------------------------------------------------------ */
 /*
  * Remote contract (Cloudflare Worker + D1 — see cha-leaderboard-worker/):
- *   GET  {base}/scores?limit=20        -> [{ id, name, score, distance, maxCombo, date }]
- *   POST {base}/scores  body: { name, score, distance, maxCombo, date }
- *                                       -> { entry: {...}, rank: number }
+ *   GET   {base}/scores?limit=20&units=m  -> [{ id, name, score, distance, maxCombo, date }]
+ *   POST  {base}/scores  body: { name, score, distance, maxCombo, date, distanceUnit:"m" }
+ *                                            -> { entry: {...}, rank: number }
+ *   PATCH {base}/scores/{id}  body: { name } -> { entry: {...}, rank: number }
+ *
+ * `distance` is always in METRES on the client (v3 builds sent the sim's
+ * 1 km = 320 units; the worker converts those legacy rows when `units=m`).
  *
  * Set VITE_LEADERBOARD_API at build time to point at your worker URL.
  * When the API is unreachable (offline / not deployed yet) every score is
@@ -47,7 +51,10 @@ export const LEADERBOARD_API_URL =
   "https://cha-leaderboard.pyw213.workers.dev";
 
 const NICK_KEY = "chacha-nickname-v1";
-const LOCAL_KEY = "chacha-leaderboard-local-v1";
+/** v4: distances are metres. v1 stored the sim's km×320 units (migrated on read). */
+const LOCAL_KEY = "chacha-leaderboard-local-v2";
+const LEGACY_LOCAL_KEY = "chacha-leaderboard-local-v1";
+const LEGACY_DISTANCE_FACTOR = 1000 / 320;
 const MAX_LOCAL = 100;
 const FETCH_TIMEOUT_MS = 4500;
 
@@ -118,21 +125,44 @@ export function normalizeEntry(raw: unknown, forceLocal = false): LeaderboardEnt
   };
 }
 
-function entryKey(e: LeaderboardEntry) {
+export function entryKey(e: LeaderboardEntry) {
   return `${e.name.toLocaleLowerCase()}|${e.score}|${e.date.slice(0, 19)}|${e.distance}|${e.maxCombo}`;
+}
+
+function parseLocalEntries(raw: string | null, legacyUnits = false): LeaderboardEntry[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((row) => {
+        const entry = normalizeEntry(row, true);
+        if (entry && legacyUnits) entry.distance = Math.round(entry.distance * LEGACY_DISTANCE_FACTOR);
+        return entry;
+      })
+      .filter((row): row is LeaderboardEntry => Boolean(row))
+      .sort((a, b) => b.score - a.score || Date.parse(b.date) - Date.parse(a.date));
+  } catch {
+    return [];
+  }
 }
 
 function readLocalEntries(): LeaderboardEntry[] {
   if (!canStore()) return [];
   try {
-    const raw = localStorage.getItem(LOCAL_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map((row) => normalizeEntry(row, true))
-      .filter((row): row is LeaderboardEntry => Boolean(row))
-      .sort((a, b) => b.score - a.score || Date.parse(b.date) - Date.parse(a.date));
+    const current = localStorage.getItem(LOCAL_KEY);
+    if (current) return parseLocalEntries(current);
+    /* first run after the v4 unit fix: convert the old km×320 rows and move them */
+    const legacy = localStorage.getItem(LEGACY_LOCAL_KEY);
+    if (!legacy) return [];
+    const migrated = parseLocalEntries(legacy, true);
+    try {
+      localStorage.setItem(LOCAL_KEY, JSON.stringify(migrated.slice(0, MAX_LOCAL)));
+      localStorage.removeItem(LEGACY_LOCAL_KEY);
+    } catch {
+      /* ignore quota */
+    }
+    return migrated;
   } catch {
     return [];
   }
@@ -203,7 +233,9 @@ function parseScoresPayload(payload: unknown): unknown[] {
 /** GET /scores?limit=N (returns [] when offline or not deployed yet). */
 export async function fetchRemoteScores(limit = 20): Promise<LeaderboardEntry[]> {
   try {
-    const res = await fetchWithTimeout(`${LEADERBOARD_API_URL}/scores?limit=${Math.max(1, Math.min(100, limit))}`);
+    const res = await fetchWithTimeout(
+      `${LEADERBOARD_API_URL}/scores?limit=${Math.max(1, Math.min(100, limit))}&units=m`,
+    );
     if (!res.ok) return [];
     const payload = await res.json();
     return parseScoresPayload(payload)
@@ -221,7 +253,9 @@ export async function loadLeaderboard(limit = 20): Promise<LeaderboardResult> {
   let remote: LeaderboardEntry[] = [];
   let remoteOk = false;
   try {
-    const res = await fetchWithTimeout(`${LEADERBOARD_API_URL}/scores?limit=${Math.max(1, Math.min(100, limit))}`);
+    const res = await fetchWithTimeout(
+      `${LEADERBOARD_API_URL}/scores?limit=${Math.max(1, Math.min(100, limit))}&units=m`,
+    );
     if (res.ok) {
       const payload = await res.json();
       remote = parseScoresPayload(payload)
@@ -248,6 +282,7 @@ export async function submitScore(input: SubmitScoreInput): Promise<{
   entries: LeaderboardEntry[];
   rank: number;
   remoteOk: boolean;
+  remoteError?: string;
 }> {
   const base: LeaderboardEntry = {
     id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -267,6 +302,7 @@ export async function submitScore(input: SubmitScoreInput): Promise<{
 
   // 2) remote submit
   let remoteOk = false;
+  let remoteError: string | undefined;
   let saved: LeaderboardEntry = base;
   let remote: LeaderboardEntry[] = [];
   try {
@@ -276,6 +312,7 @@ export async function submitScore(input: SubmitScoreInput): Promise<{
         name: base.name,
         score: base.score,
         distance: base.distance,
+        distanceUnit: "m",
         maxCombo: base.maxCombo,
         date: base.date,
       }),
@@ -293,15 +330,18 @@ export async function submitScore(input: SubmitScoreInput): Promise<{
         if (idx >= 0) localList[idx] = { ...base, ...saved, local: true };
         writeLocalEntries(localList);
       }
+    } else {
+      remoteError = `서버 오류 (HTTP ${res.status})`;
     }
-  } catch {
+  } catch (err) {
     remoteOk = false;
+    remoteError = describeFetchError(err);
   }
 
   // 3) refresh merged list for rank
   if (remoteOk) {
     try {
-      const res = await fetchWithTimeout(`${LEADERBOARD_API_URL}/scores?limit=50`);
+      const res = await fetchWithTimeout(`${LEADERBOARD_API_URL}/scores?limit=50&units=m`);
       if (res.ok) {
         const payload = await res.json();
         remote = parseScoresPayload(payload)
@@ -314,7 +354,108 @@ export async function submitScore(input: SubmitScoreInput): Promise<{
   }
   const entries = mergeLeaderboard(remote, readLocalEntries(), 20);
   const rank = rankOf(entries, saved) || rankOf(entries, base);
-  return { entry: saved, entries, rank, remoteOk };
+  return { entry: saved, entries, rank, remoteOk, remoteError };
+}
+
+function describeFetchError(err: unknown): string {
+  if (err && typeof err === "object" && (err as { name?: string }).name === "AbortError") return "연결 시간 초과";
+  return "네트워크 연결 실패";
+}
+
+export type RenameScoreResult = {
+  ok: boolean;
+  /** false when the row only changed on this device (server unreachable / no PATCH support). */
+  online: boolean;
+  entry: LeaderboardEntry;
+  error?: string;
+};
+
+function isServerId(id: string): boolean {
+  return Boolean(id) && !id.startsWith("local-");
+}
+
+/**
+ * Save a run under a new nickname (the "저장" button on the result screen).
+ * - Server row: PATCH /scores/{id} { name } → renames the existing entry in place
+ *   (no duplicate rows). If the PATCH fails the local row is left untouched so
+ *   the list never shows the same run twice under two names.
+ * - Local-only row (still offline): rename it locally and retry the upload
+ *   under the new name; on success the row becomes a server row.
+ */
+export async function updateScoreName(target: LeaderboardEntry, rawName: string): Promise<RenameScoreResult> {
+  const clean = sanitizeNickname(rawName);
+
+  if (!isServerId(target.id)) {
+    const localList = readLocalEntries();
+    const key = entryKey(target);
+    let renamedLocal: LeaderboardEntry = { ...target, name: clean, local: true };
+    let found = false;
+    for (let i = 0; i < localList.length; i++) {
+      const e = localList[i];
+      if (entryKey(e) === key) {
+        renamedLocal = { ...e, name: clean, local: true };
+        localList[i] = renamedLocal;
+        found = true;
+      }
+    }
+    if (found) writeLocalEntries(localList);
+    try {
+      const res = await fetchWithTimeout(`${LEADERBOARD_API_URL}/scores`, {
+        method: "POST",
+        body: JSON.stringify({
+          name: clean,
+          score: renamedLocal.score,
+          distance: renamedLocal.distance,
+          distanceUnit: "m",
+          maxCombo: renamedLocal.maxCombo,
+          date: renamedLocal.date,
+        }),
+      });
+      if (res.ok) {
+        const payload = (await res.json().catch(() => null)) as unknown;
+        const obj = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
+        const parsed = normalizeEntry(obj?.entry ?? obj?.score ?? obj) ?? renamedLocal;
+        const saved: LeaderboardEntry = { ...parsed, name: clean, local: false };
+        const list = readLocalEntries().filter((e) => entryKey(e) !== entryKey(renamedLocal));
+        list.push({ ...saved, local: true });
+        writeLocalEntries(list);
+        return { ok: true, online: true, entry: saved };
+      }
+      return { ok: true, online: false, entry: renamedLocal, error: `서버 오류 (HTTP ${res.status})` };
+    } catch (err) {
+      return { ok: true, online: false, entry: renamedLocal, error: describeFetchError(err) };
+    }
+  }
+
+  try {
+    const res = await fetchWithTimeout(`${LEADERBOARD_API_URL}/scores/${encodeURIComponent(target.id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name: clean }),
+    });
+    if (res.ok) {
+      const payload = (await res.json().catch(() => null)) as unknown;
+      const obj = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
+      const parsed = normalizeEntry(obj?.entry ?? obj?.score ?? obj);
+      const saved: LeaderboardEntry = { ...(parsed ?? target), name: clean, local: false };
+      const localList = readLocalEntries();
+      const key = entryKey(target);
+      let touched = false;
+      for (let i = 0; i < localList.length; i++) {
+        if (entryKey(localList[i]) === key) {
+          localList[i] = { ...saved, local: true };
+          touched = true;
+        }
+      }
+      if (touched) writeLocalEntries(localList);
+      return { ok: true, online: true, entry: saved };
+    }
+    if (res.status === 404 || res.status === 405 || res.status === 501) {
+      return { ok: false, online: false, entry: target, error: "서버가 닉네임 변경을 지원하지 않아요" };
+    }
+    return { ok: false, online: false, entry: target, error: `서버 오류 (HTTP ${res.status})` };
+  } catch (err) {
+    return { ok: false, online: false, entry: target, error: describeFetchError(err) };
+  }
 }
 
 export function formatDistance(metres: number): string {
