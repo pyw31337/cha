@@ -4,7 +4,7 @@ import { ComboImpact, DashCluster, SideRails, StageFrame } from "@/game/StageFx"
 import { DIFFICULTIES, DIFFICULTY_ORDER, normalizeStage, stageForCombo, stagePalette } from "@/game/difficulty";
 import { getAudioDebug, playPreview, unlockAudio } from "@/game/audio";
 import { pub } from "@/game/publicUrl";
-import { CANNON_COOLDOWN, KM, installControls, sim } from "@/game/sim";
+import { CANNON_COOLDOWN, installControls, sim } from "@/game/sim";
 import { getSettings, hydrateSettings, updateSettings, type Settings } from "@/game/settings";
 import { useHud } from "@/game/store";
 import { hydrateGarage, useGarage } from "@/game/vehicles";
@@ -94,7 +94,9 @@ export function GameApp() {
     submittedResult.current = hud.result;
     void lb.recordRun({
       score: hud.result.score,
-      distance: Math.round(hud.result.km * KM),
+      /* leaderboard distance is metres (v3 mistakenly sent the sim's km×320 units,
+         which showed a 3.92 km run as "1.25 km" on the board) */
+      distance: Math.round(hud.result.km * 1000),
       maxCombo: hud.result.comboBest,
     });
   }, [hud.phase, hud.result, lb]);

@@ -132,7 +132,7 @@ function nowSec() {
 
 function voiceAllowed() {
   const settings = getSettings();
-  return settings.voice && !settings.muted;
+  return settings.voice && !settings.muted && !pageHidden;
 }
 
 function stopComboVoice() {
@@ -275,7 +275,7 @@ export function playVoice(kind: VoiceKind) {
 
   const buffer = voiceBuffers.get(kind);
   if (buffer && ctx && voiceBus) {
-    if (ctx.state === "suspended") void ctx.resume();
+    if (ctx.state === "suspended" && !pageHidden) void ctx.resume();
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.playbackRate.value = 1.04;
@@ -343,7 +343,7 @@ export function playComboGrade(grade: number, combo = grade) {
 
   const buffer = comboBuffers[bufferIndex];
   if (buffer && ctx && voiceBus) {
-    if (ctx.state === "suspended") void ctx.resume();
+    if (ctx.state === "suspended" && !pageHidden) void ctx.resume();
     const t0 = ctx.currentTime;
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -482,6 +482,107 @@ let bgmDuck: GainNode | null = null;
 let feverMode = false;
 
 /* ------------------------------------------------------------------ */
+/* Background / page-lifecycle gate                                    */
+/* ------------------------------------------------------------------ */
+/*
+ * Every sound in the game (BGM mp3 buffers, procedural BGM, engine, SFX,
+ * cheer voices) runs through one AudioContext. Mobile browsers (Android
+ * Chrome / Naver Whale) keep that context audible when the browser is sent
+ * to the background, so we suspend the whole graph the moment the page is
+ * hidden, and resume it only when the page is visible again and the user
+ * has not muted the game. There are no HTML <audio> elements in the game;
+ * speechSynthesis (fire-and-forget fallback) is cancelled separately and
+ * all active voice BufferSources are stopped so nothing carries over.
+ *
+ * window "blur" is deliberately NOT used: it fires for OS dialogs and
+ * focus changes while the page is still on screen. Hidden / pagehide /
+ * freeze cover minimize, tab switch, app switch and bfcache eviction.
+ */
+
+let pageHidden = false;
+let suspendByHidden = false;
+let lifecycleBound = false;
+let lifecycleGain: GainNode | null = null;
+let lifecycleEvents = 0;
+let lifecycleLast = "";
+
+function readableSettings() {
+  const s = getSettings();
+  return !s.muted && (s.bgm || s.sfx || s.voice);
+}
+
+/** Immediate gate between the limiter and the speakers (1 = open, 0 = silent). */
+function setLifecycleGate(open: boolean) {
+  if (!lifecycleGain || !ctx) return;
+  try {
+    lifecycleGain.gain.cancelScheduledValues(ctx.currentTime);
+    lifecycleGain.gain.value = open ? 1 : 0;
+  } catch {
+    /* ignore */
+  }
+}
+
+function hideAudio(reason: string) {
+  pageHidden = true;
+  lifecycleEvents += 1;
+  lifecycleLast = `hide:${reason}`;
+  if (!ctx) return;
+  /* hard-gate the output immediately (covers browsers that delay suspend()) */
+  setLifecycleGate(false);
+  /* voices & speechSynthesis are not part of the AudioContext graph */
+  stopActiveVoice();
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      /* ignore */
+    }
+  }
+  /* freeze the whole Web Audio graph: BGM buffers, engine, scheduled SFX */
+  if (ctx.state === "running") {
+    suspendByHidden = true;
+    void ctx.suspend().catch(() => {
+      suspendByHidden = false;
+    });
+  }
+}
+
+function showAudio(reason: string) {
+  pageHidden = false;
+  lifecycleEvents += 1;
+  lifecycleLast = `show:${reason}`;
+  if (!ctx) return;
+  /* stay silent if the user muted the game (or switched every channel off) */
+  if (!readableSettings()) {
+    suspendByHidden = false;
+    setLifecycleGate(false);
+    return;
+  }
+  setLifecycleGate(true);
+  /* resume only if WE paused it for backgrounding (never un-mute or force-start) */
+  if (suspendByHidden) {
+    suspendByHidden = false;
+    if (ctx.state === "suspended") void ctx.resume().catch(() => undefined);
+  }
+}
+
+function bindLifecycle() {
+  if (lifecycleBound || typeof window === "undefined" || typeof document === "undefined") return;
+  lifecycleBound = true;
+  pageHidden = document.visibilityState === "hidden" || document.hidden === true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" || document.hidden === true) hideAudio("visibilitychange");
+    else showAudio("visibilitychange");
+  });
+  window.addEventListener("pagehide", () => hideAudio("pagehide"));
+  window.addEventListener("pageshow", () => {
+    if (!(document.visibilityState === "hidden" || document.hidden === true)) showAudio("pageshow");
+  });
+  /* Page Lifecycle API: Chrome/Android fires freeze right before the page is frozen */
+  window.addEventListener("freeze", () => hideAudio("freeze"));
+}
+
+/* ------------------------------------------------------------------ */
 /* v5 BGM: 100% original arcade racing MP3s (race 140 BPM / fever 165) */
 /* ------------------------------------------------------------------ */
 
@@ -593,7 +694,7 @@ function startBgmSources() {
   });
   bgmFile.started = true;
   applyBgmFileMix(t, 0);
-  if (ctx.state === "suspended") void ctx.resume();
+  if (ctx.state === "suspended" && !pageHidden) void ctx.resume();
 }
 
 /** Combo intensity nudges the BGM playbackRate slightly (1.00 → 1.08 max). */
@@ -643,6 +744,7 @@ const THEME_PITCH = [1, 0.944, 1.122];
 
 function ensure(): Promise<void> {
   if (typeof window === "undefined") return Promise.resolve();
+  bindLifecycle();
   if (!ctx) {
     const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtor) return Promise.resolve();
@@ -664,7 +766,12 @@ function ensure(): Promise<void> {
     limiter.release.value = 0.08;
     masterBus.connect(comp);
     comp.connect(limiter);
-    limiter.connect(ctx.destination);
+    /* lifecycle gate sits between the limiter and the speakers so the page can
+       silence everything instantly on hide without touching the user's mix */
+    lifecycleGain = ctx.createGain();
+    lifecycleGain.gain.value = pageHidden ? 0 : 1;
+    limiter.connect(lifecycleGain);
+    lifecycleGain.connect(ctx.destination);
     sfxBus = ctx.createGain();
     bgmBus = ctx.createGain();
     bgmDuck = ctx.createGain();
@@ -679,6 +786,13 @@ function ensure(): Promise<void> {
     applyMix(getSettings());
     subscribeSettings(applyMix);
   }
+  /* hidden page: never (re)start audio — suspend() is already in effect */
+  if (pageHidden) {
+    setLifecycleGate(false);
+    ctxPromise = null;
+    return Promise.resolve();
+  }
+  if (lifecycleGain && lifecycleGain.gain.value === 0) setLifecycleGate(true);
   if (ctx.state === "suspended") {
     ctxPromise = ctx.resume().catch(() => undefined);
   } else {
@@ -703,10 +817,16 @@ function applyMix(settings: Settings) {
       }
     }
   }
+  /* unmuting while the page is visible wakes a context we parked on hide */
+  if (!pageHidden && ctx && ctx.state === "suspended" && settings.muted === false) {
+    if (lifecycleGain && lifecycleGain.gain.value === 0) setLifecycleGate(true);
+    suspendByHidden = false;
+    void ctx.resume().catch(() => undefined);
+  }
 }
 
 function sfxOn() {
-  return Boolean(ctx && sfxBus && getSettings().sfx && !getSettings().muted);
+  return Boolean(ctx && sfxBus && getSettings().sfx && !getSettings().muted && !pageHidden);
 }
 
 function tone(bus: GainNode, freq: number, dur: number, type: OscillatorType, gain: number, when: number, slide = 0) {
@@ -1330,12 +1450,19 @@ export function playPreview() {
 export function getAudioDebug() {
   return {
     ctxState: ctx?.state ?? "none",
+    ctxTime: ctx?.currentTime ?? null,
     hasLimiter: Boolean(limiter),
     masterGain: masterBus?.gain.value ?? null,
     sfxGain: sfxBus?.gain.value ?? null,
     bgmGain: bgmBus?.gain.value ?? null,
     voiceGain: voiceBus?.gain.value ?? null,
     previewCount,
+    pageHidden,
+    suspendByHidden,
+    lifecycleBound,
+    lifecycleEvents,
+    lifecycleLast,
+    lifecycleGain: lifecycleGain?.gain.value ?? null,
     bgmMode: bgmFile.loaded ? "file" : bgmFile.failed ? "procedural-fallback" : bgmFile.loading ? "loading" : "procedural",
     bgmFiles: {
       loaded: bgmFile.loaded,
@@ -1443,6 +1570,11 @@ function scheduleStep(when: number, index: number) {
 
 function tickBgm() {
   if (!ctx) return;
+  /* page in background: the context is suspended — do not schedule notes */
+  if (pageHidden) {
+    bgmTimer = window.setTimeout(tickBgm, 250);
+    return;
+  }
   /* v5: the two original MP3 tracks take over; the old procedural synth only
      runs while the files are absent (loading) or if they failed to load */
   if (!bgmFile.loading && !bgmFile.loaded) {
@@ -1481,7 +1613,7 @@ export function setEngine(speed: number, on: boolean, fired = false) {
   if (!ctx || !sfxBus) return;
   drive = Math.max(0, Math.min(1, speed / 60));
   hot = fired;
-  if (!on || !getSettings().sfx || getSettings().muted) {
+  if (!on || !getSettings().sfx || getSettings().muted || pageHidden) {
     if (bodyGain) bodyGain.gain.value = 0;
     if (edgeGain) edgeGain.gain.value = 0;
     if (exhaustGain) exhaustGain.gain.value = 0;
