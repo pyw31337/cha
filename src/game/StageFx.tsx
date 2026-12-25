@@ -101,7 +101,7 @@ export function StageFrame({ stage, milestonePulse = 0, milestoneSeq = 0 }: { st
           key={`ms-${milestoneSeq}`}
           className="milestone-burst absolute inset-0"
           data-testid="milestone-burst"
-          style={{ opacity: Math.min(1, milestonePulse) * 0.7 }}
+          style={{ opacity: Math.min(1, milestonePulse) * 0.5 }}
         />
       ) : null}
     </div>
@@ -205,7 +205,7 @@ export function DashCluster({
         : "linear-gradient(180deg,#ff7a5a,#ff2a1a)";
   return (
     <div
-      className="pointer-events-none absolute bottom-[max(4px,env(safe-area-inset-bottom))] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-[2px] select-none"
+      className="pointer-events-none absolute bottom-[max(10px,env(safe-area-inset-bottom))] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-[2px] select-none"
       data-testid="dash-cluster"
       style={stageVars(stage)}
     >

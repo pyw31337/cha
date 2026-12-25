@@ -1056,6 +1056,15 @@ export function playScrape() {
   tone(sfxBus, 90, 0.16, "sine", 0.1, now, -30);
 }
 
+/** v6 칼추월 (lane-change slice): quick rising "슝!" whoosh + bright ping. */
+export function playSlice() {
+  if (!sfxOn() || !ctx || !sfxBus) return;
+  const now = ctx.currentTime;
+  panSweep(sfxBus, now, 0.2, 900, 2600, 0.09, 0.5, -0.45, "bandpass", 1.6);
+  tone(sfxBus, 1320, 0.1, "triangle", 0.05, now + 0.03);
+  tone(sfxBus, 1980, 0.12, "triangle", 0.035, now + 0.08);
+}
+
 export function playTire() {
   if (!sfxOn() || !ctx || !sfxBus) return;
   noise(sfxBus, 0.1, 0.04, ctx.currentTime, 1400, "bandpass", 1.6);

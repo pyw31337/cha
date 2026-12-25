@@ -17,6 +17,7 @@ import {
   playPass,
   playRamp,
   playScrape,
+  playSlice,
   playSkid,
   playSmash,
   playSportTransform,
@@ -357,6 +358,11 @@ export class Sim {
   skidMarks: SkidMark[] = [];
   private skidT = 0;
   private skidEmit = 0;
+  /** v6: seconds since the last lane change (drives the early-combo 칼추월 bonus). */
+  laneChangeT = 99;
+  /** v6: fuel warning stages already announced this run (1 = 25%, 2 = 10%). */
+  fuelWarnStage = 0;
+  private fuelCanLock = 0;
   /** brief steering wobble after a side scrape (radians, decays) */
   yawKick = 0;
   rollKick = 0;
@@ -518,6 +524,9 @@ export class Sim {
     this.wasStunned = false;
     this.yawKick = 0;
     this.rollKick = 0;
+    this.laneChangeT = 99;
+    this.fuelWarnStage = 0;
+    this.fuelCanLock = 0;
     this.skidT = 0;
     this.skidEmit = 0;
     this.skidMarks = [];
@@ -665,6 +674,7 @@ export class Sim {
     const next = clampValue(this.laneTarget + dir, -2, 2);
     if (next === this.laneTarget) return false;
     this.laneTarget = next;
+    this.laneChangeT = 0;
     this.squash = 0.94;
     if (this.grounded) {
       playLane();
@@ -758,8 +768,10 @@ export class Sim {
     this.feverMix += ((this.fever ? 1 : 0) - this.feverMix) * (1 - Math.exp(-6 * dt));
     if (this.status === "play") {
       /* stage smoothing: surroundings darken from combo 3 and enter the zero zone at 5→6; v5 tiers beyond ×7 */
-      const darkTarget = clampValue((this.combo - 2) / 4, 0, 1);
-      const zeroTarget = clampValue((this.combo - 4) / 2, 0, 1);
+      /* v6: keep the bright cartoon world through ×5 (early/mid combos stay vivid); the dark zero-zone
+         eases in from ×6 and closes fully when the omega tier begins at ×8 */
+      const darkTarget = clampValue((this.combo - 4) / 6, 0, 1);
+      const zeroTarget = clampValue((this.combo - 5) / 3, 0, 1);
       const kMix = 1 - Math.exp(-2.4 * dt);
       this.darkMix += (darkTarget - this.darkMix) * kMix;
       this.zeroMix += (zeroTarget - this.zeroMix) * kMix;
@@ -850,6 +862,32 @@ export class Sim {
     if (this.tankCooldown > 0) this.tankCooldown = Math.max(0, this.tankCooldown - dt);
     if (this.sportCooldown > 0) this.sportCooldown = Math.max(0, this.sportCooldown - dt);
     this.comboIdle += dt;
+    this.laneChangeT += dt;
+    if (this.fuelCanLock > 0) this.fuelCanLock -= dt;
+    /* v6 fuel tension: announce the 25% and 10% thresholds, and call out an approaching fuel can */
+    if (this.fuel <= 25 && this.fuelWarnStage < 1) {
+      this.fuelWarnStage = 1;
+      this.popCallout("연료 25%! 연료캔을 노려!", "info", 1.15);
+      this.floater("연료 부족!", 0, "fuel");
+      this.shake = Math.max(this.shake, 0.25);
+      playFuel();
+    } else if (this.fuel <= 10 && this.fuelWarnStage < 2) {
+      this.fuelWarnStage = 2;
+      this.popCallout("연료 바닥!", "info", 1.15);
+      this.floater("연료 위험!", 0, "fuel");
+      this.shake = Math.max(this.shake, 0.35);
+      this.flash = Math.max(this.flash, 0.2);
+      playFuel();
+    }
+    if (this.fuel < 60 && this.fuelCanLock <= 0) {
+      for (const a of this.actors) {
+        if (!a.alive || a.kind !== "fuel") continue;
+        if (a.z < -36 || a.z > -8) continue;
+        this.floater("연료캔!", (a.lane / 2) * 0.5, "fuel");
+        this.fuelCanLock = 2.2;
+        break;
+      }
+    }
 
     /* lane-change pre-input buffer (applied the moment steering is free) */
     if (this.bufferT > 0) {
@@ -1804,7 +1842,7 @@ export class Sim {
     if (milestone) {
       this.milestonePulse = 1;
       this.milestoneSeq += 1;
-      this.flash = Math.max(this.flash, 0.78);
+      this.flash = Math.max(this.flash, 0.45);
       this.shake = Math.max(this.shake, 0.55);
       this.camPunch = Math.min(1.25, this.camPunch + 1);
       this.hitstop = Math.max(this.hitstop, 0.035);
@@ -1877,6 +1915,14 @@ export class Sim {
       this.shake = Math.max(this.shake, 0.5);
       this.squash = 0.9;
       playScrape();
+    }
+    /* v6 칼추월: an early-combo (×1~4) graze that lands right after a lane change — crisp bonus + whoosh */
+    if (this.combo <= 4 && this.laneChangeT <= 0.5) {
+      this.points += 80;
+      this.floater("칼추월! +80", (a.lane / 2) * 0.5, "gold");
+      this.camPunch = Math.min(1.2, this.camPunch + 0.25);
+      this.fxPush("graze", 0.5, 2, a.lane - this.lane);
+      playSlice();
     }
     this.addCombo(a, tightness, false, scrape ? "스침!" : razor ? "아슬아슬!" : undefined);
   }
@@ -2264,6 +2310,44 @@ export class Sim {
   debugCrash() {
     if (this.status !== "play") return;
     this.placeAt("car", this.lane, -7.5, 0);
+  }
+
+  /** v6 read-only snapshot for the self-play autopilot (automated playtests). */
+  getPlayState() {
+    return {
+      status: this.status,
+      distance: this.distance,
+      speed: this.speed,
+      fuel: this.fuel,
+      combo: this.combo,
+      comboLeft: this.comboLeft,
+      comboTimerMax: this.comboTimerMax,
+      comboBest: this.comboBest,
+      stage: this.stage,
+      fever: this.fever,
+      feverT: this.feverT,
+      feverGauge: this.feverGauge,
+      tank: this.tank,
+      tankCooldown: this.tankCooldown,
+      sport: this.sport,
+      boost: this.boost,
+      x: this.x,
+      lane: this.lane,
+      laneTarget: this.laneTarget,
+      y: this.y,
+      grounded: this.grounded,
+      stun: this.stun,
+      turbo: this.turbo,
+      passes: this.passes,
+      smash: this.smash,
+      checkpoints: this.checkpoints,
+      gold: this.gold,
+      callout: this.callout,
+      calloutKind: this.calloutKind,
+      actors: this.actors
+        .filter((a) => a.alive && a.z > -64 && a.z < 4)
+        .map((a) => ({ kind: a.kind, lane: a.lane, mag: a.mag, z: a.z, y: a.y, scored: a.scored, fly: a.fly })),
+    };
   }
 
   /** Test hook: trigger a glancing side-swipe (scrape) without a crash. */
@@ -2831,6 +2915,11 @@ export function installControls() {
     debugSpawnAhead: (kind?: string) => sim.debugSpawnAhead((kind as ActorKind | undefined) ?? "car"),
     debugClearAhead: () => sim.debugClearAhead(),
     debugShowcase: (az: number | null) => sim.debugShowcase(az),
+    getPlayState: () => sim.getPlayState(),
+    /** v6 test hook: advance the simulation n steps (the headless software GL renders at only a few fps). */
+    tickSim: (steps = 1, dt = 0.033) => {
+      for (let i = 0; i < Math.max(0, Math.min(20, Math.floor(steps))); i++) sim.step(dt);
+    },
     setKeys: (codes: string[]) => {
       sim.keys.clear();
       for (const code of codes) sim.keys.add(code);
@@ -2914,6 +3003,39 @@ declare global {
       debugSpawnAhead: (kind?: string) => void;
       debugClearAhead: () => void;
       debugShowcase: (az: number | null) => void;
+      getPlayState: () => {
+        status: "menu" | "play" | "over";
+        distance: number;
+        speed: number;
+        fuel: number;
+        combo: number;
+        comboLeft: number;
+        comboTimerMax: number;
+        comboBest: number;
+        stage: number;
+        fever: boolean;
+        feverT: number;
+        feverGauge: number;
+        tank: number;
+        tankCooldown: number;
+        sport: number;
+        boost: number;
+        x: number;
+        lane: number;
+        laneTarget: number;
+        y: number;
+        grounded: boolean;
+        stun: number;
+        turbo: number;
+        passes: number;
+        smash: number;
+        checkpoints: number;
+        gold: number;
+        callout: string;
+        calloutKind: CalloutKind;
+        actors: { kind: ActorKind; lane: number; mag: number; z: number; y: number; scored: boolean; fly: number }[];
+      };
+      tickSim: (steps?: number, dt?: number) => void;
       setKeys: (codes: string[]) => void;
     };
   }

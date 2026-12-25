@@ -332,8 +332,8 @@ function SkyDome({ blend }: { blend: Blend }) {
             col = mix(col, uHorizon * 0.8, smoothstep(0.0, -0.2, h));
             float sd = max(dot(d, normalize(uSunDir)), 0.0);
             col += uSun * pow(sd, 520.0) * 1.1;
-            col += uSun * pow(sd, 14.0) * 0.3;
-            col += uSun * pow(sd, 3.0) * 0.08;
+            col += uSun * pow(sd, 14.0) * 0.17;
+            col += uSun * pow(sd, 3.0) * 0.045;
             if (uNight > 0.01) {
               vec2 uv = d.xz / max(0.18, d.y + 0.4) * 7.0;
               float s = hash(floor(uv * 14.0));
@@ -361,8 +361,8 @@ function SkyDome({ blend }: { blend: Blend }) {
               float band = smoothstep(0.4, 0.0, abs(d.y - 0.05));
               float streak = sin(d.x * 44.0 + d.y * 9.0 + uTime * 13.0) * 0.5 + 0.5;
               float sweep = sin(d.x * 9.0 - uTime * 3.6) * 0.5 + 0.5;
-              col = mix(col, vec3(0.8, 0.52, 0.1), uInfinity * 0.32 * (0.45 + 0.55 * band));
-              col += vec3(1.0, 0.84, 0.42) * pow(streak, 5.0) * band * uInfinity * 0.36;
+              col = mix(col, vec3(0.8, 0.52, 0.1), uInfinity * 0.24 * (0.45 + 0.55 * band));
+              col += vec3(1.0, 0.84, 0.42) * pow(streak, 5.0) * band * uInfinity * 0.22;
               col += vec3(1.0, 0.95, 0.8) * smoothstep(0.78, 1.0, sweep) * uInfinity * 0.26;
               col += vec3(1.0, 0.98, 0.9) * uMilestone * 0.16 * uInfinity;
             }
@@ -373,9 +373,9 @@ function SkyDome({ blend }: { blend: Blend }) {
               float aur = smoothstep(0.12, 0.92, w1) * smoothstep(-0.04, 0.5, d.y);
               float aur2 = smoothstep(0.3, 0.98, w2) * smoothstep(0.05, 0.7, d.y);
               vec3 acol = mix(uMain, uAlt, 0.5 + 0.5 * sin(uTime * 2.4 + d.x * 4.5));
-              col += acol * aur * uGod * 0.45;
-              col += mix(uAlt, vec3(1.0, 1.0, 1.0), 0.3) * aur2 * uGod * 0.22;
-              col = mix(col, uMain * 0.45, uGod * 0.12);
+              col += acol * aur * uGod * 0.26;
+              col += mix(uAlt, vec3(1.0, 1.0, 1.0), 0.3) * aur2 * uGod * 0.12;
+              col = mix(col, uMain * 0.45, uGod * 0.07);
               col += uMain * uMilestone * 0.14 * uGod;
             }
             gl_FragColor = vec4(col, 1.0);
@@ -434,10 +434,10 @@ function SunSprite({ blend }: { blend: Blend }) {
     if (!s) return;
     pos.copy(camera.position).addScaledVector(dir, 440);
     s.position.copy(pos);
-    const size = THREE.MathUtils.lerp(190, 120, blend.night) * (1 - dimMix() * 0.7);
+    const size = THREE.MathUtils.lerp(128, 104, blend.night) * (1 - dimMix() * 0.7);
     s.scale.set(size, size, 1);
     material.color.copy(blend.sunGlow);
-    material.opacity = THREE.MathUtils.lerp(0.85, 0.6, blend.night) * (1 - dimMix());
+    material.opacity = THREE.MathUtils.lerp(0.52, 0.44, blend.night) * (1 - dimMix());
   });
   return <sprite ref={sprite} material={material} renderOrder={-9} />;
 }
@@ -1438,18 +1438,18 @@ export function World() {
     const gd = Math.max(0, Math.min(1, sim.godMix));
     const pal = stagePalette(sim.stage);
     if (om > 0.002) {
-      blend.skyTop.lerp(tmpColor.set("#14002f"), om * 0.95);
+      blend.skyTop.lerp(tmpColor.set("#14002f"), om * 0.8);
       blend.skyMid.lerp(tmpColor.set("#4e12c2"), om * 0.9);
       blend.skyHorizon.lerp(tmpColor.set("#ff2bd6"), om * 0.8);
-      blend.fog.lerp(tmpColor.set("#17042f"), om * 0.88);
+      blend.fog.lerp(tmpColor.set("#17042f"), om * 0.5);
       blend.hemiGround.lerp(tmpColor.set("#2c0a55"), om * 0.6);
       blend.cloudOpacity *= 1 - om * 0.7;
     }
     if (inf > 0.002) {
-      blend.skyTop.lerp(tmpColor.set("#2b1c00"), inf * 0.85);
+      blend.skyTop.lerp(tmpColor.set("#2b1c00"), inf * 0.7);
       blend.skyMid.lerp(tmpColor.set("#9a6218"), inf * 0.7);
       blend.skyHorizon.lerp(tmpColor.set("#ffe9a0"), inf * 0.65);
-      blend.fog.lerp(tmpColor.set("#2b1d05"), inf * 0.82);
+      blend.fog.lerp(tmpColor.set("#2b1d05"), inf * 0.46);
       blend.hemiGround.lerp(tmpColor.set("#6a4810"), inf * 0.5);
       blend.cloudOpacity *= 1 - inf * 0.5;
     }
@@ -1457,7 +1457,7 @@ export function World() {
       blend.skyTop.lerp(tmpColor.set(pal.main).multiplyScalar(0.55), gd * 0.6);
       blend.skyMid.lerp(tmpColor.set(pal.alt).multiplyScalar(0.5), gd * 0.6);
       blend.skyHorizon.lerp(tmpColor.set(pal.alt).multiplyScalar(0.8), gd * 0.4);
-      blend.fog.lerp(tmpColor.set(pal.main).multiplyScalar(0.35), gd * 0.4);
+      blend.fog.lerp(tmpColor.set(pal.main).multiplyScalar(0.35), gd * 0.16);
       blend.cloudOpacity *= 1 - gd * 0.4;
     }
   });
