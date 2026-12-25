@@ -128,11 +128,11 @@ function PlayerCar() {
       }),
     [],
   );
-  /* v4 다함께 차차차-style plasma booster rays (blue / white / pink) */
+  /* v6: warm flame booster jets (orange / white-hot / gold) — subtle, no pastel stripe clutter */
   const boostRayMat = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
-        color: "#3fb8ff",
+        color: "#ff9a2a",
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -158,7 +158,7 @@ function PlayerCar() {
   const boostPinkMat = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
-        color: "#ff5ad0",
+        color: "#ff6a1a",
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -334,10 +334,10 @@ function PlayerCar() {
       br.visible = rayOn;
       if (rayOn) {
         const k = 0.7 + Math.abs(Math.sin(t * 27)) * 0.35 + (sim.boost > 0 || sim.rush > 0 ? 0.3 : 0) + sim.zeroMix * 0.15;
-        boostRayMat.opacity = Math.min(1, 0.55 * k);
-        boostCoreMat.opacity = Math.min(1, 0.75 * k);
-        boostPinkMat.opacity = Math.min(1, 0.42 * k);
-        br.scale.set(1, 1, 0.7 + k * 0.55);
+        boostRayMat.opacity = Math.min(1, 0.34 * k);
+        boostCoreMat.opacity = Math.min(1, 0.42 * k);
+        boostPinkMat.opacity = Math.min(1, 0.2 * k);
+        br.scale.set(0.8, 0.8, 0.55 + k * 0.42);
         br.rotation.z = Math.sin(t * 21) * 0.02;
       }
     }
@@ -866,8 +866,8 @@ function Rig() {
 
     const crash = sim.wreck > 0 ? sim.wreck / 0.5 : 0;
 
-    let height = THREE.MathUtils.lerp(4.75, 9.8, pace);
-    let back = THREE.MathUtils.lerp(8.7, 17.4, pace);
+    let height = THREE.MathUtils.lerp(4.05, 8.5, pace);
+    let back = THREE.MathUtils.lerp(7.3, 14.6, pace);
     back += zoom.current * 2.4 + feverS.current * 0.9;
     height += zoom.current * 0.6 + feverS.current * 0.3;
     height += sim.y * 0.6; // jump: rise to see the landing
@@ -906,7 +906,7 @@ function Rig() {
 
     if (camera instanceof THREE.PerspectiveCamera) {
       const target =
-        THREE.MathUtils.lerp(52, 78, pace) +
+        THREE.MathUtils.lerp(47, 71, pace) +
         zoom.current * 5 +
         feverS.current * 2.5 -
         crash * 5.5 +

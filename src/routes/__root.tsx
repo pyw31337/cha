@@ -1,4 +1,5 @@
-import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
+import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
+import { GameApp } from "@/game/GameApp";
 import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import appCss from "../styles.css?url";
@@ -42,7 +43,13 @@ export const Route = createRootRoute({
       <body>
         <PreviewHostBridge />
         <AuthProvider>
-          <Outlet />
+          {/* v6: single-route game — rendered directly from the root instead of <Outlet />.
+              The static SPA shell has no child match, so the root Outlet renders nothing on the
+              server while the hydrating client renders <Suspense> + <Match>, which trips React
+              hydration error #418 (TanStack/router#8473). GameApp renders null until its mount
+              effect, so the shell and the hydration pass match; the router still provides the
+              head and error boundary. */}
+          <GameApp />
         </AuthProvider>
         <Scripts />
       </body>

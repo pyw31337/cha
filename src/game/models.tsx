@@ -244,24 +244,30 @@ function Gv80Wheel({
       <mesh position={[0, r * 0.3, r * 0.32]} material={caliper}>
         <boxGeometry args={[w * 0.5, r * 0.34, r * 0.22]} />
       </mesh>
+      {/* alloy rim lip ring (glints around the tire sidewall) */}
+      {[1, -1].map((side) => (
+        <mesh key={side} position={[side * (w * 0.5 + 0.006), 0, 0]} rotation={[0, Math.PI / 2, 0]} material={rimLight}>
+          <torusGeometry args={[r * 0.66, r * 0.07, 8, 22]} />
+        </mesh>
+      ))}
       {/* 5 clean silver spokes (single mesh each, radiating around the axle) */}
       {Array.from({ length: 5 }, (_, i) => {
         const a = (i * Math.PI * 2) / 5;
         return (
           <mesh
             key={i}
-            position={[0, Math.cos(a) * r * 0.44, Math.sin(a) * r * 0.44]}
+            position={[0, Math.cos(a) * r * 0.46, Math.sin(a) * r * 0.46]}
             rotation={[a, 0, 0]}
             material={rimLight}
             castShadow
           >
-            <boxGeometry args={[w * 1.28, r * 0.6, r * 0.15]} />
+            <boxGeometry args={[w * 1.1, r * 0.46, r * 0.13]} />
           </mesh>
         );
       })}
-      {/* hub cap (dark, slightly proud) */}
+      {/* hub cap (dark, slightly proud) with silver ring */}
       <mesh rotation={[0, 0, Math.PI / 2]} material={darkMat}>
-        <cylinderGeometry args={[r * 0.24, r * 0.24, w + 0.16, 10]} />
+        <cylinderGeometry args={[r * 0.22, r * 0.22, w + 0.1, 10]} />
       </mesh>
     </group>
   );
@@ -290,7 +296,7 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
   const plateTex = useMemo(() => gv80PlateTexture(), []);
   const nameTex = useMemo(() => genesisLetteringTexture(), []);
   const grilleTex = useMemo(() => crestGrilleTexture(), []);
-  const brakeMat = useMemo(() => new THREE.MeshBasicMaterial({ color: "#e02222", toneMapped: false }), []);
+  const brakeMat = useMemo(() => new THREE.MeshBasicMaterial({ color: "#ff2a22", toneMapped: false }), []);
   const brakeGlowMat = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
@@ -422,7 +428,8 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
         <cylinderGeometry args={[0.035, 0.035, 0.05, 8]} />
       </mesh>
       {/* roof spoiler + thin high-mount brake light */}
-      <RoundBox size={[1.42, 0.065, 0.32]} pos={[0, 1.80, 1.70]} mat={main} radius={0.03} shadow />
+      <RoundBox size={[1.34, 0.05, 0.26]} pos={[0, 1.838, 1.75]} mat={main} radius={0.024} shadow />
+      <Box size={[1.3, 0.03, 0.06]} pos={[0, 1.812, 1.87]} mat={blackGloss} />
       <mesh position={[0, 1.79, 1.865]} material={brakeMat}>
         <boxGeometry args={[0.46, 0.028, 0.03]} />
       </mesh>
@@ -463,16 +470,27 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
             <boxGeometry args={[0.68, 0.014, 0.012]} />
           </mesh>
           {/* wrap-around: the two lines continue onto the rear quarter panel */}
-          <mesh position={[side * 0.942, 1.172, 2.4]} material={brakeMat}>
-            <boxGeometry args={[0.03, 0.05, 0.24]} />
+          <mesh position={[side * 0.9, 1.172, 2.4]} material={brakeMat}>
+            <boxGeometry args={[0.03, 0.05, 0.2]} />
           </mesh>
-          <mesh position={[side * 0.942, 1.058, 2.4]} material={brakeMat}>
-            <boxGeometry args={[0.03, 0.05, 0.24]} />
+          <mesh position={[side * 0.9, 1.058, 2.4]} material={brakeMat}>
+            <boxGeometry args={[0.03, 0.05, 0.2]} />
           </mesh>
-          {/* brake glow bloom */}
+          {/* brake glow bloom (soft additive halo so the two-line LED signature reads at distance) */}
           <mesh position={[side * 0.58, 1.115, 2.6]} material={brakeGlowMat}>
             <planeGeometry args={[0.98, 0.4]} />
           </mesh>
+          <sprite position={[side * 0.58, 1.115, 2.7]} scale={[0.95, 0.42, 1]}>
+            <spriteMaterial
+              map={softGlowTexture()}
+              color="#ff3b26"
+              transparent
+              opacity={0.34}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </sprite>
           {/* horizontal chrome tailgate trim */}
           <Box size={[0.5, 0.03, 0.025]} pos={[side * 0.52, 0.86, 2.562]} mat={chromeMat} />
         </group>
