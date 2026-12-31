@@ -1,5 +1,7 @@
 import { DEFAULT_DIFFICULTY, isDifficultyId, type DifficultyId } from "@/game/difficulty";
 
+export type GfxQuality = "auto" | "high" | "low";
+
 export type Settings = {
   bgm: boolean;
   sfx: boolean;
@@ -9,7 +11,13 @@ export type Settings = {
   voiceVol: number;
   muted: boolean;
   difficulty: DifficultyId;
+  /** 8대 그래픽 효과 품질: auto(기기 자동) / high(높음) / low(낮음) */
+  gfx: GfxQuality;
 };
+
+function isGfxQuality(v: unknown): v is GfxQuality {
+  return v === "auto" || v === "high" || v === "low";
+}
 
 const KEY = "chacha-settings-v2";
 const fallback: Settings = {
@@ -21,6 +29,7 @@ const fallback: Settings = {
   voiceVol: 0.75,
   muted: false,
   difficulty: DEFAULT_DIFFICULTY,
+  gfx: "auto",
 };
 
 function load(): Settings {
@@ -38,6 +47,7 @@ function load(): Settings {
         voiceVol: clamp(parsed.voiceVol, fallback.voiceVol),
         muted: parsed.muted === true,
         difficulty: isDifficultyId(parsed.difficulty) ? parsed.difficulty : DEFAULT_DIFFICULTY,
+        gfx: isGfxQuality(parsed.gfx) ? parsed.gfx : "auto",
       };
     }
     // Migrate the single-sound settings of the old 2D build.

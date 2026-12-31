@@ -782,7 +782,7 @@ export function GameApp() {
           <div className="relative mx-auto w-full max-w-lg px-3 pb-[max(14px,env(safe-area-inset-bottom))] sm:px-5">
             <div className="text-center">
               <p className="mb-1.5 inline-block -rotate-2 rounded-full border-[3px] border-[#111] bg-[#ff3b3b] px-3 py-0.5 text-[11px] font-black tracking-wide text-white shadow-[3px_3px_0_#111] sm:text-xs">
-                🏖️ 해안도로 질주 레이싱
+                🌧️ 비 오는 도시 질주 레이싱
               </p>
               <div className="relative mx-auto w-fit -rotate-2">
                 <div className="comic-banner rounded-2xl px-3 py-1.5 sm:px-5">
@@ -946,6 +946,38 @@ export function GameApp() {
               </div>
               <p className="mt-1.5 text-[10px] leading-snug font-bold text-[#7b7066]">
                 난이도별로 트래픽 밀도·속도, 콤보 유지 시간, 근접 판정 폭, 연료 소모, 차선 변경 속도, 점수 배율이 달라져요. (쉬움 ×0.8 · 보통 ×1.0 · 어려움 ×1.3 · 지옥 ×1.7)
+              </p>
+              <p className="mt-3 mb-1 text-[10px] font-black tracking-widest text-[#7b7066]">✨ 그래픽 품질 (비 오는 도시 8대 효과)</p>
+              <div className="grid grid-cols-3 gap-1.5" data-testid="gfx-quality-options">
+                {(
+                  [
+                    { id: "auto", label: "🔄 자동", short: "기기에 맞게" },
+                    { id: "high", label: "🌟 높음", short: "전체 효과" },
+                    { id: "low", label: "🍃 낮음", short: "가볍게" },
+                  ] as const
+                ).map((opt) => {
+                  const on = settings.gfx === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`gfx-quality-${opt.id}`}
+                      aria-pressed={on}
+                      onClick={() => patchSettings({ gfx: opt.id })}
+                      className={`rounded-2xl border-[2.5px] px-1.5 py-1.5 text-center transition-transform active:translate-y-[2px] ${
+                        on
+                          ? "scale-[1.02] border-[#111] bg-[#7fe9ff] text-[#14181d] shadow-[2px_2px_0_#111]"
+                          : "border-[#cfc4b2] bg-white/70 text-[#4a4239]"
+                      }`}
+                    >
+                      <span className="block font-display text-[16px] leading-none">{opt.label}</span>
+                      <span className="mt-0.5 block text-[10px] leading-tight font-bold opacity-80">{opt.short}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[10px] leading-snug font-bold text-[#7b7066]">
+                높음: PBR 재질·평면 반사·Bloom·모션블러·풀 파티클. 낮음: 반사 해상도·파티클·도시 밀도를 줄이고 Bloom·모션블러를 꺼서 갤럭시 Z폴드2·탭 S7에서도 부드럽게 달려요. 자동은 터치 기기에서 낮음을 선택해요.
               </p>
               <ToggleRow label="🔇 전체 음소거" testId="toggle-muted" checked={settings.muted} onChange={(v) => patchSettings({ muted: v })} />
               <p className="mt-3 mb-1 text-[10px] font-black tracking-widest text-[#7b7066]">🔊 개별 볼륨 (0~100%)</p>
