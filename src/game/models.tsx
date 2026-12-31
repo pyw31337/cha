@@ -1327,24 +1327,43 @@ function stripeTexture() {
 }
 
 export function CoinModel() {
-  const gold = paint("#ffcf1a", { roughness: 0.25, metalness: 0.8, emissive: "#ff9d00", emissiveIntensity: 0.45 });
+  /* 실사형 메탈릭 골드 토큰 — 클리어코트 금속 + 앰보싱 링 + 부드러운 골드 림 글로우(시인성 유지) */
+  const gold = paint("#f2b21c", { roughness: 0.2, metalness: 1.0, clearcoat: 0.85, clearcoatRoughness: 0.08, emissive: "#a35c00", emissiveIntensity: 0.28, envMapIntensity: 1.7 });
+  const goldDeep = paint("#c88a10", { roughness: 0.3, metalness: 1.0, clearcoat: 0.5, emissive: "#7a3f00", emissiveIntensity: 0.2, envMapIntensity: 1.5 });
+  const goldBright = paint("#ffe08a", { roughness: 0.14, metalness: 1.0, clearcoat: 1.0, clearcoatRoughness: 0.05, emissive: "#d88f00", emissiveIntensity: 0.45, envMapIntensity: 1.8 });
+  const rimGlow = useMemo(
+    () => new THREE.MeshBasicMaterial({ color: new THREE.Color(1.55, 1.12, 0.38), toneMapped: false, transparent: true, opacity: 0.85 }),
+    [],
+  );
   return (
-    <>
-      <group>
-        <mesh rotation={[Math.PI / 2, 0, 0]} material={gold} castShadow>
-          <cylinderGeometry args={[0.46, 0.46, 0.12, 18]} />
-        </mesh>
-        <mesh material={paint("#ffe873", { roughness: 0.2, metalness: 0.8, emissive: "#ffc400", emissiveIntensity: 0.55 })}>
-          <torusGeometry args={[0.46, 0.07, 8, 20]} />
-        </mesh>
-        <mesh position={[0, 0, 0.07]} material={paint("#fff3a0", { roughness: 0.2, metalness: 0.7, emissive: "#ffcf00", emissiveIntensity: 0.5 })}>
-          <circleGeometry args={[0.22, 12]} />
-        </mesh>
-        <mesh position={[0, 0, -0.07]} rotation={[0, Math.PI, 0]} material={paint("#fff3a0", { roughness: 0.2, metalness: 0.7 })}>
-          <circleGeometry args={[0.22, 12]} />
-        </mesh>
-      </group>
-    </>
+    <group>
+      {/* 토큰 본체(두께 있는 원판) */}
+      <mesh rotation={[Math.PI / 2, 0, 0]} material={gold} castShadow>
+        <cylinderGeometry args={[0.44, 0.44, 0.11, 36]} />
+      </mesh>
+      {/* 바깥 림(굴곡진 테두리) */}
+      <mesh material={goldDeep}>
+        <torusGeometry args={[0.44, 0.055, 14, 40]} />
+      </mesh>
+      {/* 안쪽 앰보싱 링 */}
+      <mesh position={[0, 0, 0.06]} material={goldBright}>
+        <torusGeometry args={[0.28, 0.022, 10, 36]} />
+      </mesh>
+      <mesh position={[0, 0, -0.06]} material={goldBright}>
+        <torusGeometry args={[0.28, 0.022, 10, 36]} />
+      </mesh>
+      {/* 중앙 별/엠블럼(육각 프리즘) */}
+      <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 0.055]} material={goldBright}>
+        <cylinderGeometry args={[0.13, 0.16, 0.035, 6]} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -0.055]} material={goldBright}>
+        <cylinderGeometry args={[0.13, 0.16, 0.035, 6]} />
+      </mesh>
+      {/* 얇은 발광 림 — 어두운 비 오는 도시에서도 코인이 또렷하게 읽히도록 */}
+      <mesh material={rimGlow}>
+        <torusGeometry args={[0.485, 0.016, 8, 48]} />
+      </mesh>
+    </group>
   );
 }
 

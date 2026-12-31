@@ -3,7 +3,8 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { ROAD_HALF, roadLift, roadOffset, sim } from "@/game/sim";
 import { stagePalette } from "@/game/difficulty";
-import { asphaltNormalTexture, ROAD_TILE, roadAlbedoTexture, wetMapTexture } from "@/game/env";
+import { asphaltNormalTexture, ROAD_TILE, roadAlbedoTexture, roadAlbedoTextureReal, wetMapTexture } from "@/game/env";
+import { useRealAssets } from "@/game/realAssets";
 import { fxState, registerGround, sharedUniforms } from "@/game/fxShared";
 
 const ROAD_ROWS = 96;
@@ -141,6 +142,30 @@ export function WetRoad() {
   const mesh = useRef<THREE.Mesh>(null);
   const materialRef = useRef(material);
   materialRef.current = material;
+  const real = useRealAssets();
+
+  /* 실사 CC0 아스팔트 PBR(사진 알베도+차선 합성 · 노멀 · 러프니스) — 로딩 완료 시 교체 */
+  useEffect(() => {
+    if (!real.asphalt.map) return;
+    const img = real.asphalt.map.image as CanvasImageSource | undefined;
+    if (img) {
+      material.map = roadAlbedoTextureReal(ROAD_HALF, img);
+      material.map.needsUpdate = true;
+    }
+    const repX = (ROAD_HALF * 2) / ROAD_TILE;
+    if (real.asphalt.normalMap) {
+      real.asphalt.normalMap.repeat.set(repX, 1);
+      material.normalMap = real.asphalt.normalMap;
+      material.normalScale.set(0.85, 0.85);
+    }
+    if (real.asphalt.armMap) {
+      real.asphalt.armMap.repeat.set(repX, 1);
+      material.roughnessMap = real.asphalt.armMap;
+    }
+    material.roughness = 0.72; // roughnessMap(G) × 0.72 → 젖은 노면 광택
+    material.metalness = 0.06;
+    material.needsUpdate = true;
+  }, [real.asphalt, material]);
 
   useEffect(() => {
     const unregister = registerGround(mesh.current);
@@ -187,7 +212,7 @@ export function WetRoad() {
       m.emissiveIntensity = 0;
     }
     /* 비 오는 어두운 도시: 노면 색은 유지하고 저녁엔 살짝 차갑게 */
-    m.color.setRGB(0.9 + f * 0.05 + zk * 0.04, 0.93 + zk * 0.02, 0.99 + zk * 0.03);
+    m.color.setRGB(0.58 + f * 0.05 + zk * 0.04, 0.62 + zk * 0.02, 0.7 + zk * 0.03);
     fxState.stats.roadTiles = ROAD_ROWS;
   });
 

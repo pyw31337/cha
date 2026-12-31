@@ -262,18 +262,18 @@ export function GameApp() {
             {/* LEFT: energy gauge + coins */}
             <div className="flex flex-col gap-1.5" data-testid="hud-left">
               <div
-                className={`ink-panel w-[clamp(86px,26vw,196px)] rounded-xl bg-[#fff8ea] px-1.5 py-1 text-[#14181d] sm:px-2.5 sm:py-1.5 ${
+                className={`glass-panel w-[clamp(98px,28vw,210px)] rounded-2xl px-2 py-1.5 text-white sm:px-3 sm:py-2 ${
                   fuelLow ? "animate-pulse" : ""
                 }`}
               >
-                <div className="flex items-center justify-between text-[9px] leading-none font-black sm:text-xs">
+                <div className="flex items-center justify-between text-[9px] leading-none font-semibold tracking-wide text-white/90 sm:text-[11px]">
                   <span className="flex items-center gap-1">
                     <UiArt file="icon-fuel.png" alt="연료" className="h-[14px] w-[14px] object-contain sm:h-4 sm:w-4" fallback={<FlameIcon color={fuelColor} />} />
                     연료
                   </span>
                   <span>{Math.round(hud.fuel)}%</span>
                 </div>
-                <div className="mt-1 h-[clamp(10px,2.8vw,15px)] overflow-hidden rounded-md border-[2.5px] border-[#111] bg-[#1b1e24]">
+                <div className="mt-1.5 h-[clamp(6px,2vw,10px)] overflow-hidden rounded-full border border-white/15 bg-black/50">
                   <div
                     className="h-full transition-[width] duration-150"
                     style={{
@@ -283,7 +283,7 @@ export function GameApp() {
                   />
                 </div>
               </div>
-              <div className="ink-chip flex w-fit items-center gap-1 rounded-full bg-[#ffe14a] px-2 py-0.5 text-[11px] leading-none font-black text-[#14181d] sm:text-sm">
+              <div className="glass-chip flex w-fit items-center gap-1 rounded-full px-2.5 py-1 text-[11px] leading-none font-bold text-[#ffd84a] sm:text-sm">
                 <UiArt file="icon-coin.png" alt="코인" className="h-[16px] w-[16px] object-contain sm:h-[18px] sm:w-[18px]" fallback={<CoinIcon />} /> {hud.gold}
               </div>
             </div>
@@ -303,7 +303,7 @@ export function GameApp() {
                   data-testid="combo-badge"
                   data-grade={normStage}
                   data-tier={stageTier}
-                  className={`combo-badge mt-1 flex flex-col gap-0.5 rounded-full border-[3px] border-[#111] px-2 leading-none shadow-[3px_3px_0_#111] sm:px-3 ${
+                  className={`combo-badge glass-badge mt-1.5 flex flex-col gap-0.5 rounded-full px-2.5 leading-none sm:px-3.5 ${
                     comboDark ? "" : comboBadgeClass(hud.combo)
                   }`}
                   style={
@@ -344,7 +344,7 @@ export function GameApp() {
 
               {/* fever gauge */}
               <div className="mt-1 w-[clamp(118px,37vw,260px)]">
-                <div className="h-[clamp(9px,2.6vw,14px)] overflow-hidden rounded-full border-[2.5px] border-[#111] bg-[#1b1e24] shadow-[2px_2px_0_#111]">
+                <div className="h-[clamp(6px,2vw,10px)] overflow-hidden rounded-full border border-white/15 bg-black/50 shadow-[0_2px_10px_rgba(0,0,0,0.45)]">
                   <div
                     className={hud.fever ? "fever-gauge-on h-full" : "h-full transition-[width] duration-150"}
                     style={{
@@ -367,7 +367,7 @@ export function GameApp() {
 
               {/* checkpoint progress mini bar with car icon */}
               <div className="mt-1 flex w-[clamp(118px,37vw,260px)] items-center gap-1">
-                <div className="h-[7px] flex-1 overflow-hidden rounded-full border-2 border-[#111] bg-black/50">
+                <div className="h-[5px] flex-1 overflow-hidden rounded-full border border-white/15 bg-black/45">
                   <div
                     className="h-full bg-gradient-to-r from-[#39e6ff] to-[#ffe14a] transition-[width] duration-200"
                     style={{ width: `${Math.max(0, Math.min(1, hud.cpProgress)) * 100}%` }}
@@ -388,7 +388,7 @@ export function GameApp() {
               {tankOn ? (
                 <div
                   data-testid="tank-bar"
-                  className={`ink-panel mt-1.5 w-[clamp(130px,42vw,280px)] rounded-xl bg-[#3d4a24] px-2 py-1 text-[#f4ffd8] ${
+                  className={`glass-panel mt-1.5 w-[clamp(130px,42vw,280px)] rounded-xl px-2.5 py-1.5 text-[#c9f08e] ${
                     tankLow ? "animate-pulse" : ""
                   }`}
                 >
@@ -396,7 +396,7 @@ export function GameApp() {
                     <span className="flex items-center gap-1">🛡️ TANK MODE</span>
                     <span>{hud.tank.toFixed(1)}s</span>
                   </div>
-                  <div className="mt-1 h-[8px] overflow-hidden rounded-md border-2 border-[#111] bg-[#111]/70">
+                  <div className="mt-1 h-[6px] overflow-hidden rounded-full border border-white/15 bg-black/50">
                     <div
                       className="h-full transition-[width] duration-150"
                       style={{
@@ -412,7 +412,7 @@ export function GameApp() {
               {sportOn ? (
                 <div
                   data-testid="sport-bar"
-                  className={`ink-panel mt-1.5 w-[clamp(130px,42vw,280px)] rounded-xl bg-[#0b3a4e] px-2 py-1 text-[#d6fbff] ${
+                  className={`glass-panel mt-1.5 w-[clamp(130px,42vw,280px)] rounded-xl px-2.5 py-1.5 text-[#9fe8ff] ${
                     sportLow ? "animate-pulse" : ""
                   }`}
                 >
@@ -420,7 +420,7 @@ export function GameApp() {
                     <span className="flex items-center gap-1">⚡ SPORTS MODE</span>
                     <span>{hud.sport.toFixed(1)}s</span>
                   </div>
-                  <div className="mt-1 h-[8px] overflow-hidden rounded-md border-2 border-[#111] bg-[#111]/70">
+                  <div className="mt-1 h-[6px] overflow-hidden rounded-full border border-white/15 bg-black/50">
                     <div
                       className="h-full transition-[width] duration-150"
                       style={{
@@ -452,11 +452,11 @@ export function GameApp() {
                   <UiArt file="btn-settings.png" alt="설정" className="h-full w-full object-contain" fallback="⚙" />
                 </IconButton>
               </div>
-              <p data-testid="hud-difficulty" className="ink-chip mt-0.5 rounded-full bg-[#14181d]/80 px-2 py-0.5 text-[9px] leading-none font-black text-[#ffe14a] sm:text-[10px]">
+              <p data-testid="hud-difficulty" className="glass-chip mt-0.5 rounded-full px-2.5 py-1 text-[9px] leading-none font-bold text-[#ffe14a] sm:text-[10px]">
                 {diff.emoji} {diff.label}
               </p>
               {hud.slip ? (
-                <p className="ink-chip rounded-full bg-[#39e6ff] px-2 py-0.5 text-[9px] leading-none font-black text-[#0b2a3d] sm:text-[10px]">
+                <p className="glass-chip rounded-full px-2.5 py-1 text-[9px] leading-none font-bold text-[#7fe9ff] sm:text-[10px]">
                   💨 슬립스트림
                 </p>
               ) : null}

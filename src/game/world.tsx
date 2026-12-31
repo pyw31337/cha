@@ -6,6 +6,7 @@ import { THEMES } from "@/game/theme3d";
 import { stagePalette } from "@/game/difficulty";
 import { ArchGate, CloudPuff } from "@/game/models";
 import { getEnvMap } from "@/game/env";
+import { preloadRealAssets, useRealAssets } from "@/game/realAssets";
 import { City, CityGround } from "@/game/city";
 import { WetRoad } from "@/game/wetRoad";
 import { fxState, sharedUniforms, themeLive } from "@/game/fxShared";
@@ -118,9 +119,16 @@ function SkyDome({ blend }: { blend: Blend }) {
       uMilestone: { value: 0 },
       uMain: { value: new THREE.Color("#b026ff") },
       uAlt: { value: new THREE.Color("#ff2bd6") },
+      /* 실사 CC0 야간 도시 HDRI (Poly Haven vignaioli_night) 배경 하늘 */
+      uHdri: { value: null as THREE.Texture | null },
+      uHdriMix: { value: 0 },
+      uHdriGain: { value: 0.4 },
+      uHdriRot: { value: 2.35 },
+      uDim: { value: 0 },
     }),
     [],
   );
+  const real = useRealAssets();
   const material = useMemo(
     () =>
       new THREE.ShaderMaterial({
@@ -149,6 +157,11 @@ function SkyDome({ blend }: { blend: Blend }) {
           uniform float uMilestone;
           uniform vec3 uMain;
           uniform vec3 uAlt;
+          uniform sampler2D uHdri;
+          uniform float uHdriMix;
+          uniform float uHdriGain;
+          uniform float uHdriRot;
+          uniform float uDim;
           varying vec3 vDir;
 
           float hash(vec2 p) {
@@ -160,6 +173,17 @@ function SkyDome({ blend }: { blend: Blend }) {
             vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.3, h));
             col = mix(col, uTop, smoothstep(0.24, 0.9, h));
             col = mix(col, uHorizon * 0.7, smoothstep(0.0, -0.2, h));
+            /* 실사 HDRI 하늘: 구면 이퀴렉탱귤러 샘플 + 지평선 안개색과 부드럽게 섞는다 */
+            if (uHdriMix > 0.001) {
+              float u = atan(d.z, d.x) * 0.15915494 + 0.5 + uHdriRot;
+              float v = asin(clamp(d.y, -1.0, 1.0)) * 0.31830989 + 0.5;
+              vec3 hd = texture2D(uHdri, vec2(fract(u), clamp(v, 0.002, 0.998))).rgb * uHdriGain;
+              /* 지평선 부근은 거리 안개(uHorizon)와 섞어 건물·도로 끝과 자연스럽게 연결 */
+              float hz = smoothstep(0.3, -0.02, h);
+              hd = mix(hd, uHorizon * 0.9, hz * 0.55);
+              hd = mix(hd, hd * 0.12, uDim * 0.95);
+              col = mix(col, hd, uHdriMix);
+            }
             float sd = max(dot(d, normalize(uSunDir)), 0.0);
             col += uSun * pow(sd, 520.0) * 0.6;
             col += uSun * pow(sd, 14.0) * 0.11;
@@ -233,6 +257,11 @@ function SkyDome({ blend }: { blend: Blend }) {
     uniforms.uMilestone.value = Math.max(0, Math.min(1, sim.milestonePulse));
     uniforms.uMain.value.set(pal.main);
     uniforms.uAlt.value.set(pal.alt);
+    uniforms.uDim.value = z;
+    if (real.hdri) {
+      if (uniforms.uHdri.value !== real.hdri) uniforms.uHdri.value = real.hdri;
+      uniforms.uHdriMix.value = Math.min(1, uniforms.uHdriMix.value + Math.min(delta, 0.05) * 0.8);
+    }
   });
   return (
     <mesh ref={mesh} material={material} renderOrder={-10} frustumCulled={false}>
@@ -437,8 +466,22 @@ function Curbs() {
   const perSide = 126;
   const count = perSide * 2;
   const dummy = useMemo(() => new THREE.Object3D(), []);
-  const colRed = useMemo(() => new THREE.Color("#d7362e"), []);
-  const colWhite = useMemo(() => new THREE.Color("#e9eef6"), []);
+  const colA = useMemo(() => new THREE.Color("#8e949e"), []);
+  const colB = useMemo(() => new THREE.Color("#7c828c"), []);
+  const real = useRealAssets();
+  /* 실사 CC0 콘크리트 연석 텍스처 */
+  useEffect(() => {
+    const mesh = ref.current;
+    if (!mesh || !real.concrete.map) return;
+    const m = mesh.material as THREE.MeshStandardMaterial;
+    m.map = real.concrete.map;
+    m.normalMap = real.concrete.normalMap;
+    m.normalScale = new THREE.Vector2(0.6, 0.6);
+    m.roughnessMap = real.concrete.armMap;
+    m.roughness = 0.85;
+    m.metalness = 0.05;
+    m.needsUpdate = true;
+  }, [real.concrete]);
   useFrame(() => {
     const mesh = ref.current;
     if (!mesh) return;
@@ -462,7 +505,7 @@ function Curbs() {
         }
         dummy.updateMatrix();
         mesh.setMatrixAt(idx, dummy.matrix);
-        mesh.setColorAt(idx, ((k % 2) + 2) % 2 === 0 ? colRed : colWhite);
+        mesh.setColorAt(idx, ((k % 2) + 2) % 2 === 0 ? colA : colB);
       }
     }
     mesh.instanceMatrix.needsUpdate = true;
@@ -472,7 +515,7 @@ function Curbs() {
   return (
     <instancedMesh ref={ref} args={[undefined, undefined, count]} frustumCulled={false}>
       <boxGeometry args={[0.4, 0.3, 2.05]} />
-      <meshStandardMaterial roughness={0.55} metalness={0.08} envMapIntensity={0.6} />
+      <meshStandardMaterial roughness={0.7} metalness={0.05} envMapIntensity={0.5} />
     </instancedMesh>
   );
 }
@@ -480,13 +523,40 @@ function Curbs() {
 function GuardRails() {
   const posts = useRef<THREE.InstancedMesh>(null);
   const rails = useRef<THREE.InstancedMesh>(null);
+  const leds = useRef<THREE.InstancedMesh>(null);
   const spacing = 4;
   const perSide = 80;
   const count = perSide * 2;
   const dummy = useMemo(() => new THREE.Object3D(), []);
+  const real = useRealAssets();
+  /* 실사 CC0 금속(골판 강판) 텍스처를 다크 메탈릭 가드레일 소재로 사용 */
+  useEffect(() => {
+    const pm = posts.current;
+    const rm = rails.current;
+    if (!pm || !rm || !real.metal.map) return;
+    const pmM = pm.material as THREE.MeshStandardMaterial;
+    pmM.map = real.metal.map;
+    pmM.normalMap = real.metal.normalMap;
+    pmM.normalScale = new THREE.Vector2(0.8, 0.8);
+    pmM.roughnessMap = real.metal.armMap;
+    pmM.roughness = 0.55;
+    pmM.metalness = 0.72;
+    pmM.color.set("#7c8590");
+    pmM.needsUpdate = true;
+    const rmM = rm.material as THREE.MeshStandardMaterial;
+    rmM.map = real.metal.map;
+    rmM.normalMap = real.metal.normalMap;
+    rmM.normalScale = new THREE.Vector2(0.8, 0.8);
+    rmM.roughnessMap = real.metal.armMap;
+    rmM.roughness = 0.42;
+    rmM.metalness = 0.85;
+    rmM.color.set("#8a94a0");
+    rmM.needsUpdate = true;
+  }, [real.metal]);
   useFrame(() => {
     const pm = posts.current;
     const rm = rails.current;
+    const lm = leds.current;
     if (!pm || !rm) return;
     const kBase = Math.floor((sim.distance - 44) / spacing);
     for (let side = 0; side < 2; side++) {
@@ -502,6 +572,7 @@ function GuardRails() {
           dummy.updateMatrix();
           pm.setMatrixAt(idx, dummy.matrix);
           rm.setMatrixAt(idx, dummy.matrix);
+          if (lm) lm.setMatrixAt(idx, dummy.matrix);
           continue;
         }
         const cx = roadOffset(s) + sign * (ROAD_HALF + 0.62);
@@ -520,13 +591,21 @@ function GuardRails() {
         dummy.scale.set(1, 1, 1.45);
         dummy.updateMatrix();
         rm.setMatrixAt(idx, dummy.matrix);
+        if (lm) {
+          /* 레일 상단 얇은 앰버 LED 스트립 */
+          dummy.position.set(cxm, roadLift(sm) - 0.06 + 0.62 + 0.15, zm);
+          dummy.updateMatrix();
+          lm.setMatrixAt(idx, dummy.matrix);
+        }
       }
     }
     pm.instanceMatrix.needsUpdate = true;
     rm.instanceMatrix.needsUpdate = true;
+    if (lm) lm.instanceMatrix.needsUpdate = true;
     const dimK = 1 - dimMix() * 0.92;
-    (pm.material as THREE.MeshStandardMaterial).color.setRGB(0.62 * dimK, 0.66 * dimK, 0.72 * dimK);
-    (rm.material as THREE.MeshStandardMaterial).color.setRGB(0.82 * dimK, 0.85 * dimK, 0.9 * dimK);
+    (pm.material as THREE.MeshStandardMaterial).color.setRGB(0.78 * dimK, 0.82 * dimK, 0.88 * dimK);
+    (rm.material as THREE.MeshStandardMaterial).color.setRGB(0.88 * dimK, 0.92 * dimK, 0.98 * dimK);
+    if (lm) (lm.material as THREE.MeshBasicMaterial).color.setRGB(1.35 * dimK, 0.72 * dimK, 0.2 * dimK);
   });
   return (
     <>
@@ -537,6 +616,10 @@ function GuardRails() {
       <instancedMesh ref={rails} args={[undefined, undefined, count]} frustumCulled={false}>
         <boxGeometry args={[0.1, 0.28, 4.15]} />
         <meshStandardMaterial roughness={0.38} metalness={0.78} color="#d5dde8" envMapIntensity={1.0} />
+      </instancedMesh>
+      <instancedMesh ref={leds} args={[undefined, undefined, count]} frustumCulled={false}>
+        <boxGeometry args={[0.035, 0.03, 4.05]} />
+        <meshBasicMaterial color="#ffb040" toneMapped={false} />
       </instancedMesh>
     </>
   );
@@ -576,16 +659,22 @@ function CheckpointArch() {
 export function World() {
   const { scene, gl } = useThree();
   const blend = useMemo(() => createBlend(), []);
+  const real = useRealAssets();
 
-  /* 3. PBR: PMREM 절차적 환경맵을 씬 전체에 적용 */
+  /* 실사 CC0 에셋(HDRI·PBR 텍스처) 비동기 프리로드 — 로컬 번들 */
   useEffect(() => {
-    const env = getEnvMap(gl);
+    void preloadRealAssets(gl);
+  }, [gl]);
+
+  /* 3. PBR: 실사 HDRI PMREM 환경맵(로딩 전에는 절차적 PMREM)을 씬 전체에 적용 */
+  useEffect(() => {
+    const env = real.envMap ?? getEnvMap(gl);
     scene.environment = env;
-    scene.environmentIntensity = 0.9;
+    scene.environmentIntensity = real.envMap ? 0.2 : 0.9;
     return () => {
       scene.environment = null;
     };
-  }, [scene, gl]);
+  }, [scene, gl, real.envMap]);
 
   useFrame((_, delta) => {
     updateBlend(blend, sim.theme, Math.min(delta, 0.05));

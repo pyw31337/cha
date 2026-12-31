@@ -1,9 +1,10 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { ROAD_HALF, roadLift, roadOffset, roadYaw, sim } from "@/game/sim";
 import { billboardTexture, concreteTexture, SIGN_SPECS, signTexture } from "@/game/env";
 import { fxState, sharedUniforms } from "@/game/fxShared";
+import { useRealAssets } from "@/game/realAssets";
 
 /* ------------------------------------------------------------------ */
 /* Layout constants                                                    */
@@ -22,6 +23,8 @@ const POLE_CAP = 12;
 const TL_CAP = 8;
 const TL_LIGHT_CAP = TL_CAP * 3;
 const TREE_CAP = 44;
+const CANOPY_CARDS = 6; // 나무 1그루당 잎 알파 카드 장수
+const CANOPY_CAP = TREE_CAP * CANOPY_CARDS;
 const SIGN_CAP_PER_TEX = 5;
 const BILLBOARD_CAP = 8;
 
@@ -76,16 +79,23 @@ function zeroMatrix(arr: Float32Array, idx: number) {
 function makeBuildingMaterial() {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.58,
-    metalness: 0.22,
-    envMapIntensity: 0.55,
+    roughness: 0.62,
+    metalness: 0.18,
+    envMapIntensity: 0.5,
   });
   mat.name = "city-building-emissive-windows";
-  mat.customProgramCacheKey = () => "city-building-windows-v1";
+  mat.customProgramCacheKey = () => "city-building-windows-v2";
+  /* 실사 CC0 파사드(콘크리트 타일) 텍스처 — 로딩 후 RealAssetsEffect 가 채운다 */
+  const uFacadeMap = { value: null as THREE.Texture | null };
+  const uFacadeMix = { value: 0 };
+  mat.userData.uFacadeMap = uFacadeMap;
+  mat.userData.uFacadeMix = uFacadeMix;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uNight = sharedUniforms.uNight;
     shader.uniforms.uTime = sharedUniforms.uTime;
     shader.uniforms.uCityFade = sharedUniforms.uCityFade;
+    shader.uniforms.uFacadeMap = uFacadeMap;
+    shader.uniforms.uFacadeMix = uFacadeMix;
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
@@ -112,85 +122,128 @@ function makeBuildingMaterial() {
          uniform float uNight;
          uniform float uTime;
          uniform float uCityFade;
+         uniform sampler2D uFacadeMap;
+         uniform float uFacadeMix;
          varying vec3 vBPos;
          varying vec3 vBScale;
          varying vec3 vBNormal;
          varying float vSeed;
-         float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-         vec3 neonTint(float h) {
-           if (h < 0.25) return vec3(2.3, 0.45, 1.4);
-           if (h < 0.5) return vec3(0.3, 1.9, 2.3);
-           if (h < 0.75) return vec3(2.4, 1.35, 0.4);
-           return vec3(2.3, 2.0, 1.5);
+         /* sin 대형 인자 노이즈 제거: 정수 해시(Dave Hoskins) — 셀 단위로만 변해 지글거리지 않는다 */
+         float h21(vec2 p) {
+           vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+           p3 += dot(p3, p3.yzx + 33.33);
+           return fract((p3.x + p3.y) * p3.z);
          }
-         // 창문 셀 계산: 반환 = (winMask, storefrontMask, litCellHash, facadeIndex)
-         void buildingCell(out float winMask, out float storeMask, out float litH, out float facadeId, out vec2 cellId, out vec3 cellCol) {
+         vec3 neonTint(float h) {
+           if (h < 0.25) return vec3(2.1, 0.5, 1.35);
+           if (h < 0.5) return vec3(0.35, 1.75, 2.1);
+           if (h < 0.75) return vec3(2.15, 1.3, 0.45);
+           return vec3(2.1, 1.85, 1.45);
+         }
+         /* 픽셀 폭(e)만큼 경계를 부드럽게 만든 사각형 마스크 — step 하드 엣지(계단·모아레) 제거 */
+         float aaBox(vec2 p, vec2 lo, vec2 hi, vec2 e) {
+           vec2 a = smoothstep(lo - e, lo + e, p) * (1.0 - smoothstep(hi - e, hi + e, p));
+           return a.x * a.y;
+         }
+         /* 창문 셀: 반환 = (유리 마스크, 상점 마스크, 셀 해시, 파사드 id, 셀 id, 셀 내부 좌표, 원경 블러) */
+         void buildingCell(out float winMask, out float storeMask, out float litH, out float facadeId,
+                            out vec2 cellId, out vec2 f, out float blur, out float glassMask) {
            float vert = step(abs(vBNormal.y), 0.5);
-           float hm = (abs(vBNormal.x) > 0.5 ? vBPos.z : vBPos.x);
-           float colW = 3.15;
-           float floorH = 3.5;
-           float cx = floor(hm / colW + 0.5);
-           float cy = floor(vBPos.y / floorH);
-           float fx = fract(hm / colW + 0.5);
-           float fy = fract(vBPos.y / floorH);
-           winMask = step(0.16, fx) * step(fx, 0.84) * step(0.2, fy) * step(fy, 0.8) * vert;
-           // 창틀(미세 세로살) — 창문에 디테일한 멀리온
-           float mullion = smoothstep(0.02, 0.0, abs(fx - 0.5));
-           winMask *= 1.0 - mullion * 0.85;
-           // 지상층 상점 쇼윈도 (층고 전체를 크게 밝힘)
-           float ground = step(cy, 0.5);
-           storeMask = step(0.07, fx) * step(fx, 0.93) * step(0.1, fy) * step(fy, 0.86) * vert * ground;
-           storeMask *= 1.0 - smoothstep(0.018, 0.0, abs(fx - 0.34)) * 0.9 - smoothstep(0.018, 0.0, abs(fx - 0.66)) * 0.9;
+           float hm = abs(vBNormal.x) > 0.5 ? vBPos.z : vBPos.x;
+           float colW = 3.4;
+           float floorH = 3.6;
+           vec2 cp = vec2(hm / colW, vBPos.y / floorH);
+           cellId = floor(cp);
+           f = fract(cp);
+           /* 픽셀 발자국(셀 단위) — 셀보다 픽셀이 커지면 평균 발광으로 부드럽게 전환 */
+           vec2 fw = fwidth(cp);
+           float px = max(fw.x, fw.y);
+           blur = smoothstep(0.32, 0.85, px) * vert;
+           vec2 e = vec2(clamp(px * 0.9, 0.0015, 0.22));
+           float upper = step(0.5, cellId.y); // 0층 = 상점 쇼윈도, 1층 이상 = 사무실 창
+           /* 상층 창: 크게 뚫린 유리 + 두꺼운 멀리언(세로 1개·가로 1개) — 부드러운 AA */
+           float win = aaBox(f, vec2(0.15, 0.2), vec2(0.85, 0.84), e) * vert * upper;
+           float mullX = 1.0 - (1.0 - smoothstep(0.0, 0.02 + e.x * 0.5, abs(f.x - 0.5))) * 0.9;
+           float mullY = 1.0 - (1.0 - smoothstep(0.0, 0.012 + e.y * 0.5, abs(f.y - 0.55))) * 0.7;
+           winMask = win * mullX * mullY;
+           /* 지상층 상점 쇼윈도: 3분할 큰 유리 + 상단 트랜섬 */
+           float store = aaBox(f, vec2(0.06, 0.09), vec2(0.94, 0.88), e) * vert * (1.0 - upper);
+           float sMul = 1.0;
+           sMul *= 1.0 - (1.0 - smoothstep(0.0, 0.012 + e.x * 0.8, abs(f.x - 0.335))) * 0.9;
+           sMul *= 1.0 - (1.0 - smoothstep(0.0, 0.012 + e.x * 0.8, abs(f.x - 0.665))) * 0.9;
+           sMul *= 1.0 - (1.0 - smoothstep(0.0, 0.016 + e.y * 0.8, abs(f.y - 0.8))) * 0.85;
+           storeMask = store * sMul;
+           glassMask = max(winMask, storeMask);
            facadeId = vBNormal.x > 0.5 ? 1.0 : (vBNormal.x < -0.5 ? 2.0 : (vBNormal.z > 0.5 ? 3.0 : 4.0));
-           cellId = vec2(cx, cy);
-           cellCol = vec3(vSeed * 37.0, vSeed * 17.0, facadeId);
-           litH = h21(cellId * vec2(1.37, 2.11) + cellCol.xy + facadeId * 7.3);
+           litH = h21(cellId * vec2(1.37, 2.11) + vec2(vSeed * 13.1, facadeId * 7.3));
          }`,
       )
       .replace(
         "#include <map_fragment>",
         `#include <map_fragment>
-         float bWinMask, bStoreMask, bLitH, bFacade; vec2 bCell; vec3 bCellCol;
-         buildingCell(bWinMask, bStoreMask, bLitH, bFacade, bCell, bCellCol);
-         // 원경 앤티에일리어싱: 픽셀이 창문 셀보다 커지면 패턴을 평균값으로 부드럽게 블렌딩(고주파 노이즈 방지)
-         float bHm = (abs(vBNormal.x) > 0.5 ? vBPos.z : vBPos.x);
-         float bPx = max(fwidth(bHm), fwidth(vBPos.y));
-         float bBlur = smoothstep(0.32, 1.05, bPx / 3.15) * step(abs(vBNormal.y), 0.5);
-         // 유리면은 어둡고 반짝이는 소재로
-         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.025, 0.045, 0.08), max(bWinMask, bStoreMask) * 0.88 * (1.0 - bBlur));`,
+         float bWinMask, bStoreMask, bLitH, bFacade, bBlur, bGlass; vec2 bCell; vec2 bF;
+         buildingCell(bWinMask, bStoreMask, bLitH, bFacade, bCell, bF, bBlur, bGlass);
+         /* 실사 파사드 PBR(콘크리트 타일) 트라이플래너 샘플 — 로딩 전에는 기존 어두운 외벽 */
+         vec3 bAlb = vec3(0.0);
+         if (uFacadeMix > 0.001) {
+           vec3 bp = vBPos * 0.27;
+           vec3 abn = abs(vBNormal);
+           if (abn.x > 0.5) bAlb = texture2D(uFacadeMap, bp.zy).rgb;
+           else if (abn.z > 0.5) bAlb = texture2D(uFacadeMap, bp.xy).rgb;
+           else bAlb = texture2D(uFacadeMap, bp.xz).rgb;
+           bAlb *= diffuseColor.rgb;
+         }
+         diffuseColor.rgb = mix(diffuseColor.rgb * 0.24, bAlb, uFacadeMix);
+         /* 유리면: 어둡고 매끈한 반사 유리 + 부드러운 세로 그라데이션/대각선 광택(고주파 노이즈 없음) */
+         float glassK = bGlass * (1.0 - bBlur);
+         vec3 glassCol = mix(vec3(0.016, 0.028, 0.055), vec3(0.06, 0.095, 0.16), smoothstep(0.2, 0.86, bF.y));
+         diffuseColor.rgb = mix(diffuseColor.rgb, glassCol, glassK * 0.94);
+         float band = smoothstep(0.35, 0.95, bF.x * 0.55 + (0.9 - bF.y) * 0.75) * 0.55;
+         diffuseColor.rgb += vec3(0.035, 0.06, 0.1) * band * glassK;`,
       )
       .replace(
         "#include <emissivemap_fragment>",
         `#include <emissivemap_fragment>
          {
-           /* 5. Emissive Lighting: 층 단위로 켜진 사무실 + 셀별 랜덤 점등 + 색온도(웜/쿨/중성) */
-           float floorThr = mix(0.52, 0.28, uNight);
-           float floorH2 = h21(vec2(vSeed * 7.13, bCell.y * 1.7 + bFacade * 2.3));
-           float floorOn = step(floorThr, floorH2);
-           float cellH = h21(bCell * vec2(2.77, 1.31) + bCellCol.xy + 5.1);
+           /* 5. Emissive Lighting: 층 단위 점등 + 셀별 점등 + 색온도(웜/쿨/중성), 밝기 편차는 절제 */
+           float floorThr = mix(0.6, 0.34, uNight);
+           float floorH = h21(vec2(vSeed * 7.13, bCell.y * 1.7 + bFacade * 2.3));
+           float floorOn = step(floorThr, floorH);
+           float cellH = h21(bCell * vec2(2.77, 1.31) + vec2(vSeed * 5.3, bFacade * 3.1));
            float cellOn = step(0.2, cellH);
            float lit = floorOn * cellOn;
-           float h2 = h21(bCell * vec2(3.13, 1.71) + bCellCol.zy + 3.7);
-           vec3 warm = vec3(1.0, 0.72, 0.38);
-           vec3 cool = vec3(0.58, 0.8, 1.0);
-           vec3 neutral = vec3(1.0, 0.9, 0.72);
-           vec3 winCol = mix(warm, cool, step(0.72, h2));
-           winCol = mix(winCol, neutral, step(0.45, h2) * step(h2, 0.72));
-           float flick = 0.94 + 0.06 * sin(uTime * 1.1 + floorH2 * 30.0);
-           vec3 emisCrisp = winCol * bWinMask * lit * (0.62 + h2 * 0.5) * flick;
-           // 상점 쇼윈도: 네온 색온도, 더 밝게
-           float shopHue = h21(bCellCol.xy * 0.31 + bCell.y * 0.7);
-           vec3 shopCol = neonTint(shopHue);
-           emisCrisp += shopCol * bStoreMask * 0.42 * (0.5 + 0.5 * uNight);
-           // 상점 위 네온 라인 (지상층 상단 띠)
-           float neonLine = step(3.14, vBPos.y) * step(vBPos.y, 3.34) * step(abs(vBNormal.y), 0.5);
-           emisCrisp += neonTint(h21(bCellCol.xy * 0.77)) * neonLine * 0.5;
-           // 원경 평균 발광(창문 패턴이 픽셀보다 작아질 때 노이즈 대신 은은한 불빛 덩어리로)
-           vec3 avgCol = mix(warm, mix(cool, neutral, 0.5), 0.33);
-           vec3 emisAvg = avgCol * (0.32 * (1.0 - floorThr) * 0.8 * 0.85);
-           emisAvg += vec3(1.8, 1.35, 1.35) * 0.36 * 0.42 * (0.5 + 0.5 * uNight);
+           float h2 = h21(bCell * vec2(3.13, 1.71) + vec2(vSeed * 9.7, bFacade * 1.3));
+           vec3 warm = vec3(1.0, 0.74, 0.42);
+           vec3 cool = vec3(0.62, 0.82, 1.0);
+           vec3 neutral = vec3(1.0, 0.92, 0.78);
+           vec3 winCol = mix(warm, cool, step(0.74, h2));
+           winCol = mix(winCol, neutral, step(0.45, h2) * step(h2, 0.74));
+           float flick = 0.96 + 0.04 * sin(uTime * 0.9 + floorH * 24.0);
+           /* 창 내부 그라데이션: 천장 조명 쪽이 밝고 아래로 갈수록 은은하게 어둡게 */
+           float inner = 0.84 + 0.16 * smoothstep(0.2, 0.8, bF.y) + 0.08 * smoothstep(0.6, 0.84, bF.y);
+           vec3 emisCrisp = winCol * bWinMask * lit * (0.88 + h2 * 0.18) * inner * flick;
+           /* 상점 쇼윈도: 점포별 네온 색온도, 부드러운 진열창 그라데이션 */
+           float shopHue = h21(vec2(bCell.x * 0.91 + vSeed * 3.7, bFacade * 1.9));
+           /* 과한 파스텔 네온 대신 웜 화이트 인테리어 조명 위주(일부 점포만 네온 컬러) */
+           float tintSel = h21(vec2(vSeed * 4.1 + bCell.x * 0.37, bFacade * 2.7));
+           vec3 warmShop = vec3(1.42, 1.24, 0.95);
+           vec3 shopCol = mix(warmShop, neonTint(shopHue), step(0.74, tintSel) * 0.6);
+           float storeGrad = 0.4 + 0.52 * smoothstep(0.1, 0.8, bF.y);
+           /* 진열대/카운터 실루엣(수평 밴드) — 밋밋한 판때기 인상 제거 */
+           float shelf = 0.86 + 0.14 * smoothstep(0.34, 0.4, bF.y) * (1.0 - smoothstep(0.4, 0.46, bF.y));
+           shelf *= 0.88 + 0.12 * smoothstep(0.56, 0.62, bF.y) * (1.0 - smoothstep(0.62, 0.68, bF.y));
+           emisCrisp += shopCol * bStoreMask * 0.27 * (0.5 + 0.5 * uNight) * storeGrad * shelf;
+           /* 상점 상단 얇은 네온 띠 (지상층 상단) — 부드러운 밴드 */
+           float groundBand = (1.0 - step(0.5, bCell.y)) * step(abs(vBNormal.y), 0.5);
+           float neonBand = smoothstep(3.08, 3.22, vBPos.y) * (1.0 - smoothstep(3.3, 3.44, vBPos.y)) * groundBand;
+           emisCrisp += neonTint(h21(vec2(vSeed * 7.7, bFacade))) * neonBand * 0.28;
+           /* 원경 평균 발광(창문 패턴이 픽셀보다 작아질 때 노이즈 대신 은은한 불빛 덩어리로) */
+           float litRatio = (1.0 - floorThr) * 0.8;
+           vec3 avgWin = mix(warm, mix(cool, neutral, 0.5), 0.3) * 0.49 * litRatio * 0.95;
+           vec3 avgStore = vec3(1.45, 1.22, 1.05) * 0.26 * (0.5 + 0.5 * uNight);
+           vec3 emisAvg = (avgWin + avgStore) * 0.85;
            vec3 emis = mix(emisCrisp, emisAvg, bBlur);
-           // 점등 비율: 낮/밤(테마 블렌드)과 제로존 페이드 반영
+           /* 점등 비율: 낮/밤(테마 블렌드)과 제로존 페이드 반영 */
            float nightGain = 0.42 + uNight * 0.85;
            totalEmissiveRadiance += emis * nightGain * uCityFade;
          }`,
@@ -230,9 +283,9 @@ export function City() {
     tlArm.translate(0.5, 0, 0);
     const tlHousing = new THREE.BoxGeometry(0.4, 1.12, 0.36);
     const tlLight = new THREE.SphereGeometry(0.115, 10, 8);
-    const trunk = new THREE.CylinderGeometry(0.11, 0.16, 3.0, 8);
-    trunk.translate(0, 1.5, 0);
-    const foliage = new THREE.IcosahedronGeometry(0.98, 1);
+    const trunk = new THREE.CylinderGeometry(0.09, 0.19, 3.7, 9);
+    trunk.translate(0, 1.85, 0);
+    const foliage = new THREE.PlaneGeometry(1, 1);
     const signPlane = new THREE.PlaneGeometry(1, 1);
     return {
       building, roofUnit, antenna, beacon, lampPole, lampArm, lampHead, poleGeom, crossArm,
@@ -251,8 +304,16 @@ export function City() {
     const poleMat = new THREE.MeshStandardMaterial({ color: "#2b2622", roughness: 0.85, metalness: 0.1 });
     const tlMat = new THREE.MeshStandardMaterial({ color: "#252a33", roughness: 0.5, metalness: 0.5 });
     const tlLightMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-    const trunkMat = new THREE.MeshStandardMaterial({ color: "#3a2c22", roughness: 0.9, metalness: 0.02 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: "#2a6244", roughness: 0.86, metalness: 0.02, envMapIntensity: 0.55 });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: "#8a7a6c", roughness: 0.88, metalness: 0.02, envMapIntensity: 0.35 });
+    const leafMat = new THREE.MeshStandardMaterial({
+      color: "#7d8f78",
+      roughness: 0.82,
+      metalness: 0.0,
+      envMapIntensity: 0.45,
+      side: THREE.DoubleSide,
+      alphaTest: 0.32,
+      transparent: false,
+    });
     const signMats = SIGN_SPECS.map((_, i) => {
       const m = new THREE.MeshBasicMaterial({ map: signTexture(i), toneMapped: false, color: new THREE.Color(1.28, 1.2, 1.18), side: THREE.DoubleSide });
       return m;
@@ -277,6 +338,35 @@ export function City() {
   const tlLightRef = useRef<THREE.InstancedMesh>(null);
   const trunkRef = useRef<THREE.InstancedMesh>(null);
   const leafRef = useRef<THREE.InstancedMesh>(null);
+  const canopyDummy = useMemo(() => new THREE.Object3D(), []);
+  const real = useRealAssets();
+
+  /* 실사 CC0 에셋(파사드·나무껍질·잎 카드)을 로딩 완료 시 소재에 연결 */
+  useEffect(() => {
+    const ud = mats.building.userData as { uFacadeMap?: { value: THREE.Texture | null }; uFacadeMix?: { value: number } };
+    if (real.facade.map) {
+      if (ud.uFacadeMap) ud.uFacadeMap.value = real.facade.map;
+      if (ud.uFacadeMix) ud.uFacadeMix.value = 1;
+    }
+    if (real.bark.map) {
+      mats.trunkMat.map = real.bark.map;
+      mats.trunkMat.normalMap = real.bark.normalMap;
+      mats.trunkMat.roughnessMap = real.bark.armMap;
+      mats.trunkMat.aoMap = null;
+      mats.trunkMat.map.repeat.set(1, 2);
+      if (mats.trunkMat.normalMap) mats.trunkMat.normalMap.repeat.set(1, 2);
+      mats.trunkMat.color.set("#9a8c7e");
+      mats.trunkMat.needsUpdate = true;
+    }
+    if (real.leafCard) {
+      mats.leafMat.map = real.leafCard;
+      mats.leafMat.alphaTest = 0.3;
+      mats.leafMat.needsUpdate = true;
+    }
+    if (real.concrete.map) {
+      /* 1층 상점 벽/옥상 등 콘크리트 계열은 파사드 텍스처 그대로 유지 */
+    }
+  }, [real, mats]);
   const signRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
   const billboardRef = useRef<THREE.InstancedMesh>(null);
   const lightRefs = useRef<(THREE.PointLight | null)[]>([]);
@@ -300,7 +390,8 @@ export function City() {
     if (!bm.instanceColor) {
       for (let i = 0; i < BUILD_CAP; i++) {
         const h = hash1(i * 5.13 + 2.7);
-        tmpColor.setRGB(0.11 + h * 0.12, 0.115 + h * 0.11, 0.13 + h * 0.12);
+        /* 실사 파사드 텍스처를 곱하는 틴트(차가운 회청·회갈 계열) — 텍스처가 없을 때는 아래 셰이더가 0.24배로 어둡게 처리 */
+        tmpColor.setRGB(0.58 + h * 0.3, 0.62 + h * 0.26, 0.7 + h * 0.24);
         bm.setColorAt(i, tmpColor);
       }
       const ic = bm.instanceColor as THREE.InstancedBufferAttribute | null;
@@ -605,7 +696,7 @@ export function City() {
       if (tl.instanceColor) tl.instanceColor.needsUpdate = true;
     }
 
-    /* ---------------- 가로수 ---------------- */
+    /* ---------------- 가로수 (실사형: 나무껍질 원통 + 잎 클러스터 알파 카드 다층 수관) ---------------- */
     const tr = trunkRef.current;
     const lf = leafRef.current;
     if (tr && lf) {
@@ -625,17 +716,45 @@ export function City() {
           if (idx >= TREE_CAP) continue;
           if (vis < 0.01) {
             zeroMatrix(tArr, idx);
-            zeroMatrix(fArr, idx);
+            for (let c = 0; c < CANOPY_CARDS; c++) zeroMatrix(fArr, idx * CANOPY_CARDS + c);
             continue;
           }
           const cx = roadOffset(s);
           const yaw = roadYaw(s);
           const y0 = roadLift(s) - 0.03;
           const px = cx + side * (ROAD_HALF + 3.0 + hash1(k * 4.3 + sIdx) * 0.9);
-          const sc = (0.82 + hash1(k * 6.7 + sIdx) * 0.42) * vis;
+          const sc = (0.86 + hash1(k * 6.7 + sIdx) * 0.4) * vis;
           writeMatrix(tArr, idx, px, y0, z, yaw, sc, sc, sc);
-          writeMatrix(fArr, idx, px, y0 + 3.45 * sc, z, yaw + k, sc, sc * 1.12, sc);
+          /* 수관: 위로 갈수록 좁아지는 타원형으로 6장의 잎 카드를 여러 각도로 교차 배치 */
+          const seedT = hash1(k * 8.1 + sIdx * 3.3);
+          const cy = y0 + 3.5 * sc;
+          const cards: [number, number, number, number, number, number, number][] = [
+            // [offsetX, offsetY, offsetZ, rotY, rotX, width, height] (로컬)
+            [0, 0.25, 0, 0.35 + seedT * 2.0, 0.18, 2.9, 2.7],
+            [0, 0.15, 0, 0.35 + seedT * 2.0 + Math.PI / 2, -0.12, 2.8, 2.6],
+            [-0.42, -0.55, 0.1, 1.1 + seedT, 0.75, 2.5, 2.0],
+            [0.45, -0.5, -0.12, 2.4 + seedT, -0.7, 2.4, 2.0],
+            [0.1, 0.68, -0.1, 0.8 + seedT * 0.5, 1.05, 2.2, 1.9],
+            [-0.1, 0.95, 0.05, 2.9 + seedT * 0.7, -0.35, 1.9, 1.7],
+          ];
+          for (let c = 0; c < CANOPY_CARDS; c++) {
+            const [ox, oy, oz, ry, rx, cw, ch] = cards[c]!;
+            const cs = Math.cos(yaw);
+            const sn = Math.sin(yaw);
+            const wx = px + ox * sc * cs + oz * sc * sn;
+            const wz = z - ox * sc * sn + oz * sc * cs;
+            const d = canopyDummy;
+            d.position.set(wx, cy + oy * sc, wz);
+            d.rotation.set(rx, yaw + ry, 0, "YXZ");
+            d.scale.set(cw * sc, ch * sc, 1);
+            d.updateMatrix();
+            d.matrix.toArray(fArr, (idx * CANOPY_CARDS + c) * 16);
+          }
         }
+      }
+      /* 남는 슬롯 정리 */
+      for (let idx = ti; idx < TREE_CAP; idx++) {
+        for (let c = 0; c < CANOPY_CARDS; c++) zeroMatrix(fArr, idx * CANOPY_CARDS + c);
       }
       tr.instanceMatrix.needsUpdate = true;
       lf.instanceMatrix.needsUpdate = true;
@@ -669,7 +788,7 @@ export function City() {
       <instancedMesh ref={tlHousingRef} args={[geos.tlHousing, mats.tlMat, TL_CAP]} frustumCulled={false} />
       <instancedMesh ref={tlLightRef} args={[geos.tlLight, mats.tlLightMat, TL_LIGHT_CAP]} frustumCulled={false} />
       <instancedMesh ref={trunkRef} args={[geos.trunk, mats.trunkMat, TREE_CAP]} frustumCulled={false} />
-      <instancedMesh ref={leafRef} args={[geos.foliage, mats.leafMat, TREE_CAP]} frustumCulled={false} castShadow />
+      <instancedMesh ref={leafRef} args={[geos.foliage, mats.leafMat, CANOPY_CAP]} frustumCulled={false} />
       {SIGN_SPECS.map((_, i) => (
         <instancedMesh
           key={i}
@@ -763,6 +882,20 @@ export function CityGround() {
   }, []);
   const refL = useRef<THREE.Mesh>(null);
   const refR = useRef<THREE.Mesh>(null);
+  const real = useRealAssets();
+
+  /* 실사 CC0 보도블록(concrete_pavement_02) PBR — 보도 uv 는 6.5m 타일 기준 */
+  useEffect(() => {
+    if (!real.concrete.map) return;
+    mat.map = real.concrete.map;
+    mat.normalMap = real.concrete.normalMap;
+    mat.normalScale = new THREE.Vector2(0.7, 0.7);
+    mat.roughnessMap = real.concrete.armMap;
+    mat.roughness = 0.9;
+    mat.metalness = 0.02;
+    mat.color.setRGB(0.95, 0.98, 1.05);
+    mat.needsUpdate = true;
+  }, [real.concrete, mat]);
 
   useFrame(() => {
     const update = (geo: THREE.BufferGeometry, cols: { dx: number; h: number }[]) => {
@@ -793,7 +926,9 @@ export function CityGround() {
     update(geoL, columns.left);
     update(geoR, columns.right);
     const zk = dimMixNow();
-    mat.color.setRGB(0.56 * (1 - zk * 0.85), 0.6 * (1 - zk * 0.85), 0.67 * (1 - zk * 0.85));
+    /* 텍스처 로딩 전 절차적 콘크리트용 색, 로딩 후에는 밝은 중성 틴트(제로존 페이드 반영) */
+    const base = 0.92;
+    mat.color.setRGB(base * (1 - zk * 0.9), base * 1.02 * (1 - zk * 0.9), base * 1.1 * (1 - zk * 0.9));
   });
 
   return (

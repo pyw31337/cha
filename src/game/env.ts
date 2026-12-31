@@ -217,10 +217,13 @@ export function asphaltNormalTexture(): THREE.DataTexture {
 export const ROAD_TILE = 12; // metres per vertical tile
 
 let _roadAlbedo: THREE.CanvasTexture | null = null;
+let _roadAlbedoReal: THREE.CanvasTexture | null = null;
 
-/** 젖은 도시 아스팔트 알베도 — 차선·노란 경계선·빗물 자국이 함께 그려진 타일 텍스처. */
-export function roadAlbedoTexture(roadHalf: number): THREE.CanvasTexture {
-  if (_roadAlbedo) return _roadAlbedo;
+/**
+ * 젖은 도시 아스팔트 알베도 — 차선·노란 경계선·빗물 자국이 함께 그려진 타일 텍스처.
+ * baseAsphalt(실사 CC0 아스팔트 사진)를 넘기면 그 위에 젖은 노면 틴트와 차선 페인트를 얹는다.
+ */
+function drawRoadAlbedo(roadHalf: number, baseAsphalt?: CanvasImageSource | null): THREE.CanvasTexture {
   const w = 512;
   const h = 512;
   const c = document.createElement("canvas");
@@ -228,35 +231,53 @@ export function roadAlbedoTexture(roadHalf: number): THREE.CanvasTexture {
   c.height = h;
   const g = c.getContext("2d");
   if (g) {
-    /* wet dark asphalt base */
-    const base = g.createLinearGradient(0, 0, w, 0);
-    base.addColorStop(0, "#20242e");
-    base.addColorStop(0.5, "#262b37");
-    base.addColorStop(0.3, "#232833");
-    base.addColorStop(1, "#20242e");
-    g.fillStyle = base;
-    g.fillRect(0, 0, w, h);
+    if (baseAsphalt) {
+      /* 실사 아스팔트를 월드 정사각 타일(ROAD_TILE m)로 이어 붙인다 */
+      const tilesX = Math.max(1, (roadHalf * 2) / ROAD_TILE);
+      const tileW = w / tilesX;
+      for (let t = 0; t <= Math.ceil(tilesX); t++) {
+        g.drawImage(baseAsphalt, t * tileW, 0, tileW + 0.5, h);
+      }
+      /* 젖은 노면: 어둡고 차가운 청회색으로 살짝 가라앉힌다 */
+      g.fillStyle = "rgba(6, 10, 18, 0.55)";
+      g.fillRect(0, 0, w, h);
+      const sheen = g.createLinearGradient(0, 0, w, 0);
+      sheen.addColorStop(0, "rgba(160,185,225,0.10)");
+      sheen.addColorStop(0.5, "rgba(20,28,44,0.0)");
+      sheen.addColorStop(1, "rgba(160,185,225,0.10)");
+      g.fillStyle = sheen;
+      g.fillRect(0, 0, w, h);
+    } else {
+      /* wet dark asphalt base */
+      const base = g.createLinearGradient(0, 0, w, 0);
+      base.addColorStop(0, "#20242e");
+      base.addColorStop(0.5, "#262b37");
+      base.addColorStop(0.3, "#232833");
+      base.addColorStop(1, "#20242e");
+      g.fillStyle = base;
+      g.fillRect(0, 0, w, h);
 
-    /* broad wet sheen streaks (subtle lighter/darker bands) */
-    for (let i = 0; i < 22; i++) {
-      const x0 = Math.random() * w;
-      const bw = 14 + Math.random() * 60;
-      const grad = g.createLinearGradient(x0 - bw, 0, x0 + bw, 0);
-      const dark = Math.random() < 0.55;
-      grad.addColorStop(0, "rgba(0,0,0,0)");
-      grad.addColorStop(0.5, dark ? "rgba(6,8,14,0.35)" : "rgba(150,170,200,0.10)");
-      grad.addColorStop(1, "rgba(0,0,0,0)");
-      g.fillStyle = grad;
-      g.fillRect(x0 - bw, 0, bw * 2, h);
-    }
-    /* aggregate speckle */
-    for (let i = 0; i < 2400; i++) {
-      const shade = 70 + Math.floor(Math.random() * 80);
-      g.fillStyle = `rgba(${shade},${shade + 6},${shade + 16},${0.06 + Math.random() * 0.12})`;
-      const x = Math.random() * w;
-      const y = Math.random() * h;
-      const s = 0.8 + Math.random() * 2.0;
-      g.fillRect(x, y, s, s);
+      /* broad wet sheen streaks (subtle lighter/darker bands) */
+      for (let i = 0; i < 22; i++) {
+        const x0 = Math.random() * w;
+        const bw = 14 + Math.random() * 60;
+        const grad = g.createLinearGradient(x0 - bw, 0, x0 + bw, 0);
+        const dark = Math.random() < 0.55;
+        grad.addColorStop(0, "rgba(0,0,0,0)");
+        grad.addColorStop(0.5, dark ? "rgba(6,8,14,0.35)" : "rgba(150,170,200,0.10)");
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        g.fillStyle = grad;
+        g.fillRect(x0 - bw, 0, bw * 2, h);
+      }
+      /* aggregate speckle */
+      for (let i = 0; i < 2400; i++) {
+        const shade = 70 + Math.floor(Math.random() * 80);
+        g.fillStyle = `rgba(${shade},${shade + 6},${shade + 16},${0.06 + Math.random() * 0.12})`;
+        const x = Math.random() * w;
+        const y = Math.random() * h;
+        const s = 0.8 + Math.random() * 2.0;
+        g.fillRect(x, y, s, s);
+      }
     }
     /* oil / rain water darker patches */
     for (let i = 0; i < 40; i++) {
@@ -309,8 +330,20 @@ export function roadAlbedoTexture(roadHalf: number): THREE.CanvasTexture {
   }
   const tex = canvasTexture(c, true);
   tex.wrapS = THREE.ClampToEdgeWrapping;
-  _roadAlbedo = tex;
   return tex;
+}
+
+export function roadAlbedoTexture(roadHalf: number): THREE.CanvasTexture {
+  if (_roadAlbedo) return _roadAlbedo;
+  _roadAlbedo = drawRoadAlbedo(roadHalf);
+  return _roadAlbedo;
+}
+
+/** 실사 CC0 아스팔트 사진 위에 차선을 합성한 젖은 노면 알베도. */
+export function roadAlbedoTextureReal(roadHalf: number, asphaltImage: CanvasImageSource): THREE.CanvasTexture {
+  if (_roadAlbedoReal) return _roadAlbedoReal;
+  _roadAlbedoReal = drawRoadAlbedo(roadHalf, asphaltImage);
+  return _roadAlbedoReal;
 }
 
 /* ------------------------------------------------------------------ */

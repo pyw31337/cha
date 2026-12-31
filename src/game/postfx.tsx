@@ -185,7 +185,7 @@ export function PostFx({ level }: { level: GfxLevel }) {
     let motion: ShaderPass | null = null;
     const ordered: Pass[] = [renderPass];
     if (isHigh) {
-      bloom = new UnrealBloomPass(new THREE.Vector2(size.width, size.height), 0.3, 0.32, 1.15);
+      bloom = new UnrealBloomPass(new THREE.Vector2(size.width, size.height), 0.22, 0.3, 1.5);
       ordered.push(bloom);
       motion = new ShaderPass(MotionBlurShader);
       ordered.push(motion);
@@ -396,7 +396,7 @@ export function PostFx({ level }: { level: GfxLevel }) {
       r.motion.uniforms.uAspect.value = size.width / Math.max(1, size.height);
     }
     if (r.bloom) {
-      r.bloom.strength = 0.16 + themeLive.night * 0.2 + feverK * 0.05;
+      r.bloom.strength = 0.08 + themeLive.night * 0.11 + feverK * 0.03;
       fxState.bloomStrength = r.bloom.strength;
     }
     gl.toneMappingExposure = 0.98 + feverK * 0.02;
