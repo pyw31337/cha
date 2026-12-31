@@ -262,18 +262,18 @@ export function GameApp() {
             {/* LEFT: energy gauge + coins */}
             <div className="flex flex-col gap-1.5" data-testid="hud-left">
               <div
-                className={`ink-panel w-[clamp(86px,26vw,196px)] rounded-xl bg-[#fff8ea] px-1.5 py-1 text-[#14181d] sm:px-2.5 sm:py-1.5 ${
+                className={`glass-panel w-[clamp(98px,28vw,210px)] rounded-2xl px-2 py-1.5 text-white sm:px-3 sm:py-2 ${
                   fuelLow ? "animate-pulse" : ""
                 }`}
               >
-                <div className="flex items-center justify-between text-[9px] leading-none font-black sm:text-xs">
+                <div className="flex items-center justify-between text-[9px] leading-none font-semibold tracking-wide text-white/90 sm:text-[11px]">
                   <span className="flex items-center gap-1">
                     <UiArt file="icon-fuel.png" alt="연료" className="h-[14px] w-[14px] object-contain sm:h-4 sm:w-4" fallback={<FlameIcon color={fuelColor} />} />
                     연료
                   </span>
                   <span>{Math.round(hud.fuel)}%</span>
                 </div>
-                <div className="mt-1 h-[clamp(10px,2.8vw,15px)] overflow-hidden rounded-md border-[2.5px] border-[#111] bg-[#1b1e24]">
+                <div className="mt-1.5 h-[clamp(6px,2vw,10px)] overflow-hidden rounded-full border border-white/15 bg-black/50">
                   <div
                     className="h-full transition-[width] duration-150"
                     style={{
@@ -283,7 +283,7 @@ export function GameApp() {
                   />
                 </div>
               </div>
-              <div className="ink-chip flex w-fit items-center gap-1 rounded-full bg-[#ffe14a] px-2 py-0.5 text-[11px] leading-none font-black text-[#14181d] sm:text-sm">
+              <div className="glass-chip flex w-fit items-center gap-1 rounded-full px-2.5 py-1 text-[11px] leading-none font-bold text-[#ffd84a] sm:text-sm">
                 <UiArt file="icon-coin.png" alt="코인" className="h-[16px] w-[16px] object-contain sm:h-[18px] sm:w-[18px]" fallback={<CoinIcon />} /> {hud.gold}
               </div>
             </div>
@@ -303,7 +303,7 @@ export function GameApp() {
                   data-testid="combo-badge"
                   data-grade={normStage}
                   data-tier={stageTier}
-                  className={`combo-badge mt-1 flex flex-col gap-0.5 rounded-full border-[3px] border-[#111] px-2 leading-none shadow-[3px_3px_0_#111] sm:px-3 ${
+                  className={`combo-badge glass-badge mt-1.5 flex flex-col gap-0.5 rounded-full px-2.5 leading-none sm:px-3.5 ${
                     comboDark ? "" : comboBadgeClass(hud.combo)
                   }`}
                   style={
@@ -344,7 +344,7 @@ export function GameApp() {
 
               {/* fever gauge */}
               <div className="mt-1 w-[clamp(118px,37vw,260px)]">
-                <div className="h-[clamp(9px,2.6vw,14px)] overflow-hidden rounded-full border-[2.5px] border-[#111] bg-[#1b1e24] shadow-[2px_2px_0_#111]">
+                <div className="h-[clamp(6px,2vw,10px)] overflow-hidden rounded-full border border-white/15 bg-black/50 shadow-[0_2px_10px_rgba(0,0,0,0.45)]">
                   <div
                     className={hud.fever ? "fever-gauge-on h-full" : "h-full transition-[width] duration-150"}
                     style={{
@@ -367,7 +367,7 @@ export function GameApp() {
 
               {/* checkpoint progress mini bar with car icon */}
               <div className="mt-1 flex w-[clamp(118px,37vw,260px)] items-center gap-1">
-                <div className="h-[7px] flex-1 overflow-hidden rounded-full border-2 border-[#111] bg-black/50">
+                <div className="h-[5px] flex-1 overflow-hidden rounded-full border border-white/15 bg-black/45">
                   <div
                     className="h-full bg-gradient-to-r from-[#39e6ff] to-[#ffe14a] transition-[width] duration-200"
                     style={{ width: `${Math.max(0, Math.min(1, hud.cpProgress)) * 100}%` }}
@@ -388,7 +388,7 @@ export function GameApp() {
               {tankOn ? (
                 <div
                   data-testid="tank-bar"
-                  className={`ink-panel mt-1.5 w-[clamp(130px,42vw,280px)] rounded-xl bg-[#3d4a24] px-2 py-1 text-[#f4ffd8] ${
+                  className={`glass-panel mt-1.5 w-[clamp(130px,42vw,280px)] rounded-xl px-2.5 py-1.5 text-[#c9f08e] ${
                     tankLow ? "animate-pulse" : ""
                   }`}
                 >
@@ -396,7 +396,7 @@ export function GameApp() {
                     <span className="flex items-center gap-1">🛡️ TANK MODE</span>
                     <span>{hud.tank.toFixed(1)}s</span>
                   </div>
-                  <div className="mt-1 h-[8px] overflow-hidden rounded-md border-2 border-[#111] bg-[#111]/70">
+                  <div className="mt-1 h-[6px] overflow-hidden rounded-full border border-white/15 bg-black/50">
                     <div
                       className="h-full transition-[width] duration-150"
                       style={{
@@ -412,7 +412,7 @@ export function GameApp() {
               {sportOn ? (
                 <div
                   data-testid="sport-bar"
-                  className={`ink-panel mt-1.5 w-[clamp(130px,42vw,280px)] rounded-xl bg-[#0b3a4e] px-2 py-1 text-[#d6fbff] ${
+                  className={`glass-panel mt-1.5 w-[clamp(130px,42vw,280px)] rounded-xl px-2.5 py-1.5 text-[#9fe8ff] ${
                     sportLow ? "animate-pulse" : ""
                   }`}
                 >
@@ -420,7 +420,7 @@ export function GameApp() {
                     <span className="flex items-center gap-1">⚡ SPORTS MODE</span>
                     <span>{hud.sport.toFixed(1)}s</span>
                   </div>
-                  <div className="mt-1 h-[8px] overflow-hidden rounded-md border-2 border-[#111] bg-[#111]/70">
+                  <div className="mt-1 h-[6px] overflow-hidden rounded-full border border-white/15 bg-black/50">
                     <div
                       className="h-full transition-[width] duration-150"
                       style={{
@@ -452,11 +452,11 @@ export function GameApp() {
                   <UiArt file="btn-settings.png" alt="설정" className="h-full w-full object-contain" fallback="⚙" />
                 </IconButton>
               </div>
-              <p data-testid="hud-difficulty" className="ink-chip mt-0.5 rounded-full bg-[#14181d]/80 px-2 py-0.5 text-[9px] leading-none font-black text-[#ffe14a] sm:text-[10px]">
+              <p data-testid="hud-difficulty" className="glass-chip mt-0.5 rounded-full px-2.5 py-1 text-[9px] leading-none font-bold text-[#ffe14a] sm:text-[10px]">
                 {diff.emoji} {diff.label}
               </p>
               {hud.slip ? (
-                <p className="ink-chip rounded-full bg-[#39e6ff] px-2 py-0.5 text-[9px] leading-none font-black text-[#0b2a3d] sm:text-[10px]">
+                <p className="glass-chip rounded-full px-2.5 py-1 text-[9px] leading-none font-bold text-[#7fe9ff] sm:text-[10px]">
                   💨 슬립스트림
                 </p>
               ) : null}
@@ -782,7 +782,7 @@ export function GameApp() {
           <div className="relative mx-auto w-full max-w-lg px-3 pb-[max(14px,env(safe-area-inset-bottom))] sm:px-5">
             <div className="text-center">
               <p className="mb-1.5 inline-block -rotate-2 rounded-full border-[3px] border-[#111] bg-[#ff3b3b] px-3 py-0.5 text-[11px] font-black tracking-wide text-white shadow-[3px_3px_0_#111] sm:text-xs">
-                🏖️ 해안도로 질주 레이싱
+                🌧️ 비 오는 도시 질주 레이싱
               </p>
               <div className="relative mx-auto w-fit -rotate-2">
                 <div className="comic-banner rounded-2xl px-3 py-1.5 sm:px-5">
@@ -946,6 +946,38 @@ export function GameApp() {
               </div>
               <p className="mt-1.5 text-[10px] leading-snug font-bold text-[#7b7066]">
                 난이도별로 트래픽 밀도·속도, 콤보 유지 시간, 근접 판정 폭, 연료 소모, 차선 변경 속도, 점수 배율이 달라져요. (쉬움 ×0.8 · 보통 ×1.0 · 어려움 ×1.3 · 지옥 ×1.7)
+              </p>
+              <p className="mt-3 mb-1 text-[10px] font-black tracking-widest text-[#7b7066]">✨ 그래픽 품질 (비 오는 도시 8대 효과)</p>
+              <div className="grid grid-cols-3 gap-1.5" data-testid="gfx-quality-options">
+                {(
+                  [
+                    { id: "auto", label: "🔄 자동", short: "기기에 맞게" },
+                    { id: "high", label: "🌟 높음", short: "전체 효과" },
+                    { id: "low", label: "🍃 낮음", short: "가볍게" },
+                  ] as const
+                ).map((opt) => {
+                  const on = settings.gfx === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`gfx-quality-${opt.id}`}
+                      aria-pressed={on}
+                      onClick={() => patchSettings({ gfx: opt.id })}
+                      className={`rounded-2xl border-[2.5px] px-1.5 py-1.5 text-center transition-transform active:translate-y-[2px] ${
+                        on
+                          ? "scale-[1.02] border-[#111] bg-[#7fe9ff] text-[#14181d] shadow-[2px_2px_0_#111]"
+                          : "border-[#cfc4b2] bg-white/70 text-[#4a4239]"
+                      }`}
+                    >
+                      <span className="block font-display text-[16px] leading-none">{opt.label}</span>
+                      <span className="mt-0.5 block text-[10px] leading-tight font-bold opacity-80">{opt.short}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[10px] leading-snug font-bold text-[#7b7066]">
+                높음: PBR 재질·평면 반사·Bloom·모션블러·풀 파티클. 낮음: 반사 해상도·파티클·도시 밀도를 줄이고 Bloom·모션블러를 꺼서 갤럭시 Z폴드2·탭 S7에서도 부드럽게 달려요. 자동은 터치 기기에서 낮음을 선택해요.
               </p>
               <ToggleRow label="🔇 전체 음소거" testId="toggle-muted" checked={settings.muted} onChange={(v) => patchSettings({ muted: v })} />
               <p className="mt-3 mb-1 text-[10px] font-black tracking-widest text-[#7b7066]">🔊 개별 볼륨 (0~100%)</p>

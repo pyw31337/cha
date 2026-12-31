@@ -60,8 +60,8 @@ export function RoundBox({
     <RoundedBox
       args={size}
       radius={radius}
-      smoothness={2}
-      bevelSegments={2}
+      smoothness={4}
+      bevelSegments={4}
       position={pos}
       rotation={rot}
       material={mat}
@@ -95,12 +95,23 @@ export function Wheel({
         onWheel?.(g, index);
       }}
     >
+      {/* v8 high-poly: 24-seg tire + rounded shoulder torus + alloy lip */}
       <mesh rotation={[0, 0, Math.PI / 2]} material={tireMat}>
-        <cylinderGeometry args={[r, r, w, 10]} />
+        <cylinderGeometry args={[r, r, w, 24]} />
       </mesh>
+      {[1, -1].map((s) => (
+        <mesh key={s} position={[s * (w * 0.5 - 0.02), 0, 0]} rotation={[0, Math.PI / 2, 0]} material={tireMat}>
+          <torusGeometry args={[r * 0.86, r * 0.14, 8, 24]} />
+        </mesh>
+      ))}
       <mesh rotation={[0, 0, Math.PI / 2]} material={hub}>
-        <cylinderGeometry args={[r * 0.58, r * 0.58, w + 0.03, 6]} />
+        <cylinderGeometry args={[r * 0.58, r * 0.58, w + 0.03, 24]} />
       </mesh>
+      {[1, -1].map((s) => (
+        <mesh key={`lip-${s}`} position={[s * (w * 0.5 + 0.006), 0, 0]} rotation={[0, Math.PI / 2, 0]} material={chromeMat}>
+          <torusGeometry args={[r * 0.6, r * 0.05, 8, 24]} />
+        </mesh>
+      ))}
     </group>
   );
 }
@@ -208,10 +219,43 @@ function crestGrilleTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  _grilleTex = tex;
   return tex;
 }
 
-/** Big 5-spoke gunmetal wheel with rim, brake disc and caliper. */
+/** Big 10-spoke gunmetal wheel (v8 high-poly: lathe tire, alloy lip, brake disc & caliper). */
+const _gv80Geos: {
+  tire?: THREE.LatheGeometry;
+  lip?: THREE.TorusGeometry;
+  spoke?: THREE.BoxGeometry;
+  disc?: THREE.CylinderGeometry;
+  hub?: THREE.CylinderGeometry;
+  hubRing?: THREE.TorusGeometry;
+  barrel?: THREE.CylinderGeometry;
+} = {};
+function gv80WheelGeos(r: number, w: number) {
+  if (!_gv80Geos.tire) {
+    const profile = [
+      new THREE.Vector2(r * 0.62, -w / 2),
+      new THREE.Vector2(r * 0.86, -w / 2),
+      new THREE.Vector2(r * 0.975, -w * 0.33),
+      new THREE.Vector2(r, -w * 0.18),
+      new THREE.Vector2(r, w * 0.18),
+      new THREE.Vector2(r * 0.975, w * 0.33),
+      new THREE.Vector2(r * 0.86, w / 2),
+      new THREE.Vector2(r * 0.62, w / 2),
+    ];
+    _gv80Geos.tire = new THREE.LatheGeometry(profile, 48);
+    _gv80Geos.lip = new THREE.TorusGeometry(r * 0.655, r * 0.042, 12, 44);
+    _gv80Geos.spoke = new THREE.BoxGeometry(w * 1.05, r * 0.4, r * 0.078);
+    _gv80Geos.disc = new THREE.CylinderGeometry(r * 0.46, r * 0.46, 0.026, 32);
+    _gv80Geos.hub = new THREE.CylinderGeometry(r * 0.21, r * 0.21, w + 0.08, 24);
+    _gv80Geos.hubRing = new THREE.TorusGeometry(r * 0.21, r * 0.026, 8, 28);
+    _gv80Geos.barrel = new THREE.CylinderGeometry(r * 0.63, r * 0.63, w * 0.8, 36, 1, true);
+  }
+  return _gv80Geos as Required<typeof _gv80Geos>;
+}
+
 function Gv80Wheel({
   x,
   z,
@@ -227,48 +271,55 @@ function Gv80Wheel({
   onWheel?: WheelCollector;
   index: number;
 }) {
-  const rimLight = paint("#b9c3cf", { roughness: 0.3, metalness: 0.8 });
-  const caliper = paint("#e5322c", { roughness: 0.45 });
+  const rimLight = paint("#b9c3cf", { roughness: 0.26, metalness: 0.85, clearcoat: 0.6, clearcoatRoughness: 0.12 });
+  const caliper = paint("#e5322c", { roughness: 0.45, metalness: 0.15 });
+  const discMat = paint("#8a94a3", { roughness: 0.32, metalness: 0.9 });
+  const g = gv80WheelGeos(r, w);
   return (
     <group
       position={[x, r, z]}
-      ref={(g) => {
-        onWheel?.(g, index);
+      ref={(gr) => {
+        onWheel?.(gr, index);
       }}
     >
-      {/* tire (single dark cylinder; its cap is the dark wheel background) */}
-      <mesh rotation={[0, 0, Math.PI / 2]} material={tireMat} castShadow>
-        <cylinderGeometry args={[r, r, w, 16]} />
+      {/* 48-seg lathe tire with rounded shoulders */}
+      <mesh geometry={g.tire} rotation={[0, 0, Math.PI / 2]} material={tireMat} castShadow />
+      {/* inner rim barrel */}
+      <mesh geometry={g.barrel} rotation={[0, 0, Math.PI / 2]} material={darkMat} />
+      {/* brake disc + caliper peek */}
+      <mesh geometry={g.disc} position={[w * 0.16, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={discMat} />
+      <mesh position={[w * 0.22, r * 0.27, r * 0.3]} material={caliper}>
+        <boxGeometry args={[w * 0.42, r * 0.34, r * 0.22]} />
       </mesh>
-      {/* red brake caliper peek */}
-      <mesh position={[0, r * 0.3, r * 0.32]} material={caliper}>
-        <boxGeometry args={[w * 0.5, r * 0.34, r * 0.22]} />
-      </mesh>
-      {/* alloy rim lip ring (glints around the tire sidewall) */}
+      {/* alloy rim lip rings */}
       {[1, -1].map((side) => (
-        <mesh key={side} position={[side * (w * 0.5 + 0.006), 0, 0]} rotation={[0, Math.PI / 2, 0]} material={rimLight}>
-          <torusGeometry args={[r * 0.66, r * 0.07, 8, 22]} />
-        </mesh>
+        <mesh key={side} geometry={g.lip} position={[side * (w * 0.5 + 0.006), 0, 0]} rotation={[0, Math.PI / 2, 0]} material={rimLight} />
       ))}
-      {/* 5 clean silver spokes (single mesh each, radiating around the axle) */}
-      {Array.from({ length: 5 }, (_, i) => {
-        const a = (i * Math.PI * 2) / 5;
+      {/* 10 slim silver spokes (5 twin pairs) */}
+      {Array.from({ length: 10 }, (_, i) => {
+        const a = (i * Math.PI * 2) / 10 + (i % 2 === 0 ? 0.03 : -0.03);
         return (
           <mesh
             key={i}
-            position={[0, Math.cos(a) * r * 0.46, Math.sin(a) * r * 0.46]}
+            geometry={g.spoke}
+            position={[0, Math.cos(a) * r * 0.36, Math.sin(a) * r * 0.36]}
             rotation={[a, 0, 0]}
             material={rimLight}
             castShadow
-          >
-            <boxGeometry args={[w * 1.1, r * 0.46, r * 0.13]} />
-          </mesh>
+          />
         );
       })}
       {/* hub cap (dark, slightly proud) with silver ring */}
-      <mesh rotation={[0, 0, Math.PI / 2]} material={darkMat}>
-        <cylinderGeometry args={[r * 0.22, r * 0.22, w + 0.1, 10]} />
-      </mesh>
+      <mesh geometry={g.hub} rotation={[0, 0, Math.PI / 2]} material={darkMat} />
+      {[1, -1].map((side) => (
+        <mesh
+          key={`ring-${side}`}
+          geometry={g.hubRing}
+          position={[side * (w * 0.5 + 0.03), 0, 0]}
+          rotation={[0, Math.PI / 2, 0]}
+          material={rimLight}
+        />
+      ))}
     </group>
   );
 }
@@ -289,14 +340,16 @@ function gv80HalfWidth(y: number) {
 }
 
 function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; onWheel?: WheelCollector }) {
-  const main = paint(body, { roughness: 0.3, metalness: 0.42 });
-  const trim = paint(accent, { roughness: 0.3, metalness: 0.7 });
-  const blackGloss = paint("#171a1f", { roughness: 0.25, metalness: 0.5 });
-  const glass = paint("#102a44", { roughness: 0.06, metalness: 0.75, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
+  /* v8 PBR: 흰색 GV80 차체 = 다층 클리어코트 펄 도장 */
+  const main = paint(body, { roughness: 0.3, metalness: 0.38, clearcoat: 0.9, clearcoatRoughness: 0.06, envMapIntensity: 1.05 });
+  const trim = paint(accent, { roughness: 0.26, metalness: 0.78, clearcoat: 0.7, clearcoatRoughness: 0.1 });
+  const blackGloss = paint("#171a1f", { roughness: 0.18, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.04 });
+  const glass = paint("#0d2338", { roughness: 0.04, metalness: 0.9, clearcoat: 1, clearcoatRoughness: 0.02, transparent: true, opacity: 0.74, side: THREE.DoubleSide, envMapIntensity: 1.6 });
   const plateTex = useMemo(() => gv80PlateTexture(), []);
   const nameTex = useMemo(() => genesisLetteringTexture(), []);
   const grilleTex = useMemo(() => crestGrilleTexture(), []);
-  const brakeMat = useMemo(() => new THREE.MeshBasicMaterial({ color: "#ff2a22", toneMapped: false }), []);
+  /* 5. Emissive: 테일램프·헤드램프는 HDR(>1) 색 → Bloom 이 자연스럽게 번진다 */
+  const brakeMat = useMemo(() => new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 0.2, 0.15), toneMapped: false }), []);
   const brakeGlowMat = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
@@ -309,7 +362,7 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
       }),
     [],
   );
-  const lampMat = useMemo(() => new THREE.MeshBasicMaterial({ color: "#ffffff", toneMapped: false }), []);
+  const lampMat = useMemo(() => new THREE.MeshBasicMaterial({ color: new THREE.Color(2.0, 1.85, 1.55), toneMapped: false }), []);
   const brakeRef = useRef(0);
 
   useFrame((_, delta) => {
@@ -317,8 +370,8 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
     const target = sim.status === "play" && (sim.stun > 0 || sim.crashShake > 0 || sim.speed < 14) ? 1 : 0;
     brakeRef.current += (target - brakeRef.current) * (1 - Math.exp(-12 * dt));
     const b = brakeRef.current;
-    brakeMat.color.setRGB(0.9 + b * 0.1, 0.12 + b * 0.3, 0.1 + b * 0.16);
-    brakeGlowMat.opacity = 0.16 + b * 0.62;
+    brakeMat.color.setRGB(1.4 + b * 0.9, 0.18 + b * 0.45, 0.14 + b * 0.28);
+    brakeGlowMat.opacity = 0.2 + b * 0.62;
   });
 
   /* parabolic SUV silhouette extruded across the width (shape x = -z world, y = up) */
@@ -345,18 +398,22 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
       [-2.34, 0.32],
     ];
     const shape = new THREE.Shape();
-    pts.forEach(([x, y], i) => {
+    /* v8 high-poly: 루프라인(pts 4..10)을 Catmull-Rom 스플라인으로 촘촘히 다시 샘플링해 곡면을 매끄럽게 */
+    pts.slice(0, 4).forEach(([x, y], i) => {
       if (i === 0) shape.moveTo(x, y);
       else shape.lineTo(x, y);
     });
+    const roofSamples = new THREE.SplineCurve(pts.slice(4, 11).map(([x, y]) => new THREE.Vector2(x, y))).getPoints(36);
+    roofSamples.forEach((p) => shape.lineTo(p.x, p.y));
+    pts.slice(11).forEach(([x, y]) => shape.lineTo(x, y));
     shape.closePath();
     const geo = new THREE.ExtrudeGeometry(shape, {
       depth: 1.8,
       bevelEnabled: true,
-      bevelThickness: 0.05,
-      bevelSize: 0.05,
-      bevelSegments: 2,
-      curveSegments: 4,
+      bevelThickness: 0.06,
+      bevelSize: 0.06,
+      bevelSegments: 4,
+      curveSegments: 12,
     });
     geo.translate(0, 0, -0.9);
     geo.rotateY(Math.PI / 2);
@@ -546,13 +603,13 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
           {/* B/C pillars */}
           <Box size={[0.028, 0.38, 0.055]} pos={[side * sideGlassX, 1.49, -0.015]} rot={[0, 0, side * sideTilt]} mat={blackGloss} />
           <Box size={[0.028, 0.38, 0.05]} pos={[side * sideGlassX, 1.49, 0.875]} rot={[0, 0, side * sideTilt]} mat={blackGloss} />
-          {/* side mirrors */}
-          <Box size={[0.2, 0.11, 0.14]} pos={[side * 1.03, 1.3, -0.8]} mat={main} />
-          <Box size={[0.12, 0.05, 0.08]} pos={[side * 0.94, 1.26, -0.8]} mat={darkMat} />
-          <Box size={[0.14, 0.08, 0.015]} pos={[side * 1.03, 1.3, -0.73]} mat={blackGloss} />
+          {/* side mirrors (v8: 둥근 하우징 + 암) */}
+          <RoundBox size={[0.22, 0.12, 0.15]} pos={[side * 1.04, 1.3, -0.8]} mat={main} radius={0.05} shadow />
+          <RoundBox size={[0.12, 0.05, 0.1]} pos={[side * 0.94, 1.26, -0.8]} mat={darkMat} radius={0.02} />
+          <RoundBox size={[0.15, 0.085, 0.02]} pos={[side * 1.04, 1.3, -0.72]} mat={blackGloss} radius={0.008} />
           {/* door handles */}
-          <Box size={[0.03, 0.04, 0.2]} pos={[side * 0.948, 1.14, -0.42]} mat={trim} />
-          <Box size={[0.03, 0.04, 0.2]} pos={[side * 0.948, 1.14, 0.56]} mat={trim} />
+          <RoundBox size={[0.035, 0.045, 0.2]} pos={[side * 0.948, 1.14, -0.42]} mat={trim} radius={0.012} />
+          <RoundBox size={[0.035, 0.045, 0.2]} pos={[side * 0.948, 1.14, 0.56]} mat={trim} radius={0.012} />
           {/* door seam lines */}
           <Box size={[0.015, 0.62, 0.02]} pos={[side * 0.955, 0.86, -0.02]} mat={blackGloss} />
           <Box size={[0.015, 0.62, 0.02]} pos={[side * 0.955, 0.86, 0.86]} mat={blackGloss} />
@@ -561,14 +618,14 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
           {/* front fender twin side turn-signal garnish */}
           <Box size={[0.02, 0.03, 0.24]} pos={[side * 0.957, 1.0, -0.95]} mat={chromeMat} />
           <Box size={[0.02, 0.03, 0.24]} pos={[side * 0.957, 0.93, -0.95]} mat={trim} />
-          {/* wheel arch flares (body color + dark inner lip) */}
+          {/* wheel arch flares (body color + dark inner lip) — v8: 40-seg smooth arches */}
           {[-1.48, 1.42].map((wz) => (
             <group key={wz} position={[side * 0.94, 0.46, wz]}>
               <mesh rotation={[0, Math.PI / 2, 0]} material={main} castShadow>
-                <torusGeometry args={[0.52, 0.055, 8, 20, Math.PI]} />
+                <torusGeometry args={[0.52, 0.055, 12, 40, Math.PI]} />
               </mesh>
               <mesh position={[side * 0.018, 0, 0]} rotation={[0, Math.PI / 2, 0]} material={blackGloss}>
-                <torusGeometry args={[0.485, 0.042, 8, 20, Math.PI]} />
+                <torusGeometry args={[0.485, 0.042, 12, 40, Math.PI]} />
               </mesh>
             </group>
           ))}
@@ -593,11 +650,11 @@ function Gv80Model({ body, accent, onWheel }: { body: string; accent: string; on
         <planeGeometry args={[1.1, 0.4]} />
       </mesh>
       {grilleMesh}
-      {/* chrome grille surround */}
-      <Box size={[1.18, 0.05, 0.06]} pos={[0, 0.985, -2.555]} mat={chromeMat} />
-      <Box size={[1.08, 0.05, 0.06]} pos={[0, 0.615, -2.565]} mat={chromeMat} />
-      <Box size={[0.06, 0.4, 0.06]} pos={[0.57, 0.8, -2.565]} mat={chromeMat} />
-      <Box size={[0.06, 0.4, 0.06]} pos={[-0.57, 0.8, -2.565]} mat={chromeMat} />
+      {/* chrome grille surround (v8: beveled chrome frame) */}
+      <RoundBox size={[1.18, 0.06, 0.07]} pos={[0, 0.985, -2.555]} mat={chromeMat} radius={0.022} />
+      <RoundBox size={[1.08, 0.06, 0.07]} pos={[0, 0.615, -2.565]} mat={chromeMat} radius={0.022} />
+      <RoundBox size={[0.07, 0.4, 0.07]} pos={[0.57, 0.8, -2.565]} mat={chromeMat} radius={0.022} />
+      <RoundBox size={[0.07, 0.4, 0.07]} pos={[-0.57, 0.8, -2.565]} mat={chromeMat} radius={0.022} />
       {/* hood crest emblem */}
       <mesh position={[0, 1.13, -2.24]} rotation={[-1.25, 0, 0]} material={chromeMat}>
         <cylinderGeometry args={[0.045, 0.045, 0.02, 4]} />
@@ -1270,24 +1327,43 @@ function stripeTexture() {
 }
 
 export function CoinModel() {
-  const gold = paint("#ffcf1a", { roughness: 0.25, metalness: 0.8, emissive: "#ff9d00", emissiveIntensity: 0.45 });
+  /* 실사형 메탈릭 골드 토큰 — 클리어코트 금속 + 앰보싱 링 + 부드러운 골드 림 글로우(시인성 유지) */
+  const gold = paint("#f2b21c", { roughness: 0.2, metalness: 1.0, clearcoat: 0.85, clearcoatRoughness: 0.08, emissive: "#a35c00", emissiveIntensity: 0.28, envMapIntensity: 1.7 });
+  const goldDeep = paint("#c88a10", { roughness: 0.3, metalness: 1.0, clearcoat: 0.5, emissive: "#7a3f00", emissiveIntensity: 0.2, envMapIntensity: 1.5 });
+  const goldBright = paint("#ffe08a", { roughness: 0.14, metalness: 1.0, clearcoat: 1.0, clearcoatRoughness: 0.05, emissive: "#d88f00", emissiveIntensity: 0.45, envMapIntensity: 1.8 });
+  const rimGlow = useMemo(
+    () => new THREE.MeshBasicMaterial({ color: new THREE.Color(1.55, 1.12, 0.38), toneMapped: false, transparent: true, opacity: 0.85 }),
+    [],
+  );
   return (
-    <>
-      <group>
-        <mesh rotation={[Math.PI / 2, 0, 0]} material={gold} castShadow>
-          <cylinderGeometry args={[0.46, 0.46, 0.12, 18]} />
-        </mesh>
-        <mesh material={paint("#ffe873", { roughness: 0.2, metalness: 0.8, emissive: "#ffc400", emissiveIntensity: 0.55 })}>
-          <torusGeometry args={[0.46, 0.07, 8, 20]} />
-        </mesh>
-        <mesh position={[0, 0, 0.07]} material={paint("#fff3a0", { roughness: 0.2, metalness: 0.7, emissive: "#ffcf00", emissiveIntensity: 0.5 })}>
-          <circleGeometry args={[0.22, 12]} />
-        </mesh>
-        <mesh position={[0, 0, -0.07]} rotation={[0, Math.PI, 0]} material={paint("#fff3a0", { roughness: 0.2, metalness: 0.7 })}>
-          <circleGeometry args={[0.22, 12]} />
-        </mesh>
-      </group>
-    </>
+    <group>
+      {/* 토큰 본체(두께 있는 원판) */}
+      <mesh rotation={[Math.PI / 2, 0, 0]} material={gold} castShadow>
+        <cylinderGeometry args={[0.44, 0.44, 0.11, 36]} />
+      </mesh>
+      {/* 바깥 림(굴곡진 테두리) */}
+      <mesh material={goldDeep}>
+        <torusGeometry args={[0.44, 0.055, 14, 40]} />
+      </mesh>
+      {/* 안쪽 앰보싱 링 */}
+      <mesh position={[0, 0, 0.06]} material={goldBright}>
+        <torusGeometry args={[0.28, 0.022, 10, 36]} />
+      </mesh>
+      <mesh position={[0, 0, -0.06]} material={goldBright}>
+        <torusGeometry args={[0.28, 0.022, 10, 36]} />
+      </mesh>
+      {/* 중앙 별/엠블럼(육각 프리즘) */}
+      <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 0.055]} material={goldBright}>
+        <cylinderGeometry args={[0.13, 0.16, 0.035, 6]} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -0.055]} material={goldBright}>
+        <cylinderGeometry args={[0.13, 0.16, 0.035, 6]} />
+      </mesh>
+      {/* 얇은 발광 림 — 어두운 비 오는 도시에서도 코인이 또렷하게 읽히도록 */}
+      <mesh material={rimGlow}>
+        <torusGeometry args={[0.485, 0.016, 8, 48]} />
+      </mesh>
+    </group>
   );
 }
 

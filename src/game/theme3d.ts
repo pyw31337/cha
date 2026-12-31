@@ -15,7 +15,21 @@ type PaintOpts = {
   side?: THREE.Side;
   map?: THREE.Texture | null;
   emissiveMap?: THREE.Texture | null;
+  /** 클리어코트(차체 도장). 지정하거나 metalness≥0.35 이면 MeshPhysicalMaterial 사용 */
+  clearcoat?: number;
+  clearcoatRoughness?: number;
+  envMapIntensity?: number;
+  ior?: number;
+  specularIntensity?: number;
+  depthWrite?: boolean;
 };
+
+/** v8 PBR: 생성된 물리 재질 개수 추적(검증용) */
+export const materialStats = { physical: 0, standard: 0, toon: 0, total: 0 };
+
+function isPhysical(opts: PaintOpts) {
+  return opts.clearcoat !== undefined || (opts.metalness ?? 0) >= 0.35;
+}
 
 /* ------------------------------------------------------------------ */
 /* Ink-cartoon cel shading: 4-step gradient ramp + inverted hull ink   */
@@ -84,24 +98,41 @@ export function inkOutlineMaterial(thickness: number) {
   return mat;
 }
 
-const paintCache = new Map<string, THREE.MeshToonMaterial>();
+const paintCache = new Map<string, THREE.MeshStandardMaterial>();
 
+/**
+ * v8 PBR: 카툰 MeshToonMaterial 대신 물리 기반 재질(MeshStandard / MeshPhysical).
+ * - 차체 도장 = MeshPhysicalMaterial + clearcoat(투명 클리어 도료층)
+ * - 크롬·휠·유리 = high metalness + low roughness → PMREM 환경맵을 실제로 반사
+ * - 고무·아스팔트 = high roughness → 빛을 넓게 산란
+ */
 export function paint(color: string, opts: PaintOpts = {}) {
   const key = [
     color,
+    opts.roughness ?? 0.55,
+    opts.metalness ?? 0,
     opts.emissive ?? "",
     opts.emissiveIntensity ?? 0,
     opts.opacity ?? 1,
     opts.transparent ? 1 : 0,
+    opts.flatShading ? 1 : 0,
     opts.side ?? THREE.FrontSide,
     opts.map ? 1 : 0,
     opts.emissiveMap ? 1 : 0,
+    opts.clearcoat ?? "",
+    opts.clearcoatRoughness ?? "",
+    opts.envMapIntensity ?? "",
+    opts.depthWrite === false ? 0 : 1,
   ].join("|");
   let mat = paintCache.get(key);
   if (!mat) {
-    mat = new THREE.MeshToonMaterial({
-      color: vividColor(color),
-      gradientMap: toonGradient(),
+    const roughness = opts.roughness ?? 0.55;
+    const metalness = opts.metalness ?? 0;
+    const physical = isPhysical(opts);
+    const common = {
+      color: new THREE.Color(color),
+      roughness,
+      metalness,
       emissive: new THREE.Color(opts.emissive ?? "#000000"),
       emissiveIntensity: opts.emissiveIntensity ?? 0,
       transparent: opts.transparent ?? (opts.opacity !== undefined && opts.opacity < 1),
@@ -109,14 +140,31 @@ export function paint(color: string, opts: PaintOpts = {}) {
       side: opts.side ?? THREE.FrontSide,
       map: opts.map ?? null,
       emissiveMap: opts.emissiveMap ?? null,
-    });
+      flatShading: opts.flatShading ?? false,
+      depthWrite: opts.depthWrite ?? true,
+      envMapIntensity: opts.envMapIntensity ?? (metalness > 0.5 ? 1.35 : 0.9),
+    };
+    if (physical) {
+      mat = new THREE.MeshPhysicalMaterial({
+        ...common,
+        clearcoat: opts.clearcoat ?? 0.85,
+        clearcoatRoughness: opts.clearcoatRoughness ?? 0.08,
+        ior: opts.ior ?? 1.5,
+        specularIntensity: opts.specularIntensity ?? 1,
+      });
+      materialStats.physical++;
+    } else {
+      mat = new THREE.MeshStandardMaterial(common);
+      materialStats.standard++;
+    }
+    materialStats.total++;
     mat.userData.cacheKey = key;
     paintCache.set(key, mat);
   }
   return mat;
 }
 
-/** Fresh toon material (not shared) for meshes that need their own maps/emissive. */
+/** Fresh PBR material (not shared) for meshes that need their own maps/emissive. */
 export function toonMaterial(opts: {
   color?: string;
   map?: THREE.Texture | null;
@@ -129,11 +177,19 @@ export function toonMaterial(opts: {
   side?: THREE.Side;
   roughness?: number;
   metalness?: number;
+  normalMap?: THREE.Texture | null;
+  normalScale?: THREE.Vector2;
+  roughnessMap?: THREE.Texture | null;
+  envMapIntensity?: number;
 }) {
-  return new THREE.MeshToonMaterial({
-    color: vividColor(opts.color ?? "#ffffff"),
-    gradientMap: toonGradient(),
+  const mat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(opts.color ?? "#ffffff"),
     map: opts.map ?? null,
+    normalMap: opts.normalMap ?? null,
+    normalScale: opts.normalScale ?? new THREE.Vector2(1, 1),
+    roughnessMap: opts.roughnessMap ?? null,
+    roughness: opts.roughness ?? 0.7,
+    metalness: opts.metalness ?? 0.05,
     emissive: new THREE.Color(opts.emissive ?? "#000000"),
     emissiveMap: opts.emissiveMap ?? null,
     emissiveIntensity: opts.emissiveIntensity ?? 0,
@@ -141,7 +197,11 @@ export function toonMaterial(opts: {
     transparent: opts.transparent ?? (opts.opacity !== undefined && opts.opacity < 1),
     opacity: opts.opacity ?? 1,
     side: opts.side ?? THREE.FrontSide,
+    envMapIntensity: opts.envMapIntensity ?? 0.7,
   });
+  materialStats.standard++;
+  materialStats.total++;
+  return mat;
 }
 
 const glowCache = new Map<string, THREE.MeshBasicMaterial>();
@@ -151,7 +211,8 @@ export function glow(color: string, opacity = 1) {
   let mat = glowCache.get(key);
   if (!mat) {
     mat = new THREE.MeshBasicMaterial({
-      color,
+      /* v8 Emissive: 자체 발광 소재는 HDR(>1) 값이라 Bloom 으로 은은하게 번진다 */
+      color: new THREE.Color(color).multiplyScalar(1.45),
       toneMapped: false,
       transparent: opacity < 1,
       opacity,
@@ -275,100 +336,100 @@ export type ThemeColors = {
 
 export const THEMES: ThemeColors[] = [
   {
-    name: "morning",
-    label: "아침 해안도로",
-    skyTop: "#0b6dff",
-    skyMid: "#41b9ff",
-    skyHorizon: "#d8f2ff",
-    sun: "#fff8d2",
-    sunGlow: "#ffd56a",
-    fog: "#a9e4ff",
-    fogNear: 54,
-    fogFar: 236,
-    hemiSky: "#dff4ff",
-    hemiGround: "#d0a35c",
-    hemiIntensity: 1.24,
-    dirColor: "#fff4d8",
-    dirIntensity: 2.55,
-    seaDeep: "#0758d8",
-    seaShallow: "#22d2ff",
-    foam: "#ffffff",
-    cloud: "#ffffff",
-    cloudOpacity: 0.96,
-    night: 0,
-    grass: "#4fd65e",
-    grassDark: "#1f9c46",
-    sand: "#ffe6a4",
-    sandWet: "#f0b45a",
-    lampGlow: "#fff2c2",
-    windowLight: "#9fd8ff",
+    name: "dusk",
+    label: "비 오는 도시 황혼",
+    skyTop: "#131c38",
+    skyMid: "#36446f",
+    skyHorizon: "#c9825c",
+    sun: "#ffd9a0",
+    sunGlow: "#ff9a5c",
+    fog: "#434d6c",
+    fogNear: 34,
+    fogFar: 190,
+    hemiSky: "#9db3e0",
+    hemiGround: "#3a3348",
+    hemiIntensity: 0.95,
+    dirColor: "#ffb478",
+    dirIntensity: 1.7,
+    seaDeep: "#0a1730",
+    seaShallow: "#2c5a8a",
+    foam: "#cfe2ff",
+    cloud: "#2c3752",
+    cloudOpacity: 0.55,
+    night: 0.72,
+    grass: "#2c4a3a",
+    grassDark: "#1c3028",
+    sand: "#3a3f4a",
+    sandWet: "#2a2e38",
+    lampGlow: "#ffd9a0",
+    windowLight: "#ffdca0",
     neonA: "#ff3f9e",
     neonB: "#22e6ff",
-    ambient: 0.34,
+    ambient: 0.3,
   },
   {
     name: "sunset",
-    label: "노을 해안도로",
-    skyTop: "#3a2fd0",
-    skyMid: "#ff6a4e",
-    skyHorizon: "#ffd248",
-    sun: "#ffb02e",
+    label: "비 오는 노을 도시",
+    skyTop: "#1d0f3a",
+    skyMid: "#5b2b62",
+    skyHorizon: "#ff7a4a",
+    sun: "#ffb066",
     sunGlow: "#ff5a2e",
-    fog: "#ff9a72",
-    fogNear: 50,
-    fogFar: 222,
-    hemiSky: "#ffb48c",
-    hemiGround: "#7a4a38",
-    hemiIntensity: 1.06,
-    dirColor: "#ff9a4e",
-    dirIntensity: 2.75,
-    seaDeep: "#1e248c",
-    seaShallow: "#ff7e58",
-    foam: "#fff0d4",
-    cloud: "#ffc0a0",
-    cloudOpacity: 0.9,
-    night: 0.22,
-    grass: "#7fd05a",
-    grassDark: "#3f9450",
-    sand: "#ffc07a",
-    sandWet: "#e08a50",
-    lampGlow: "#ffd27a",
-    windowLight: "#ffe39a",
+    fog: "#3f2f52",
+    fogNear: 32,
+    fogFar: 185,
+    hemiSky: "#c08aa8",
+    hemiGround: "#332636",
+    hemiIntensity: 0.85,
+    dirColor: "#ff9558",
+    dirIntensity: 1.6,
+    seaDeep: "#16144a",
+    seaShallow: "#7a3a5a",
+    foam: "#ffe0d0",
+    cloud: "#332a4a",
+    cloudOpacity: 0.55,
+    night: 0.82,
+    grass: "#3a4a3a",
+    grassDark: "#243030",
+    sand: "#3f3a48",
+    sandWet: "#2e2a38",
+    lampGlow: "#ffcf8a",
+    windowLight: "#ffe0a0",
     neonA: "#ff5a2e",
     neonB: "#ffd21a",
-    ambient: 0.28,
+    ambient: 0.26,
   },
   {
     name: "night",
-    label: "야경 네온도로",
-    skyTop: "#050a22",
-    skyMid: "#1a2680",
-    skyHorizon: "#6a2ac0",
-    sun: "#e9f0ff",
-    sunGlow: "#7a8cff",
-    fog: "#141c56",
-    fogNear: 46,
-    fogFar: 206,
+    label: "비 오는 네온 도시",
+    skyTop: "#04070f",
+    skyMid: "#111c44",
+    skyHorizon: "#4a2a86",
+    sun: "#dfe8ff",
+    sunGlow: "#8a9cff",
+    fog: "#0d1430",
+    fogNear: 28,
+    fogFar: 175,
     hemiSky: "#3d58c8",
-    hemiGround: "#121430",
-    hemiIntensity: 0.86,
-    dirColor: "#a8beff",
-    dirIntensity: 1.4,
+    hemiGround: "#101226",
+    hemiIntensity: 0.7,
+    dirColor: "#9db4ff",
+    dirIntensity: 1.0,
     seaDeep: "#04104a",
-    seaShallow: "#1e62e0",
+    seaShallow: "#1e4ac0",
     foam: "#9fd6ff",
-    cloud: "#4a5aa8",
-    cloudOpacity: 0.55,
+    cloud: "#1f2a48",
+    cloudOpacity: 0.42,
     night: 1,
-    grass: "#1f7f84",
-    grassDark: "#114f66",
-    sand: "#6f7ad6",
-    sandWet: "#3e4888",
-    lampGlow: "#ffe9a8",
+    grass: "#1f4a4a",
+    grassDark: "#14303c",
+    sand: "#333a5a",
+    sandWet: "#242a48",
+    lampGlow: "#ffe1a0",
     windowLight: "#ffd98a",
     neonA: "#ff2fa0",
     neonB: "#22e6ff",
-    ambient: 0.36,
+    ambient: 0.32,
   },
 ];
 

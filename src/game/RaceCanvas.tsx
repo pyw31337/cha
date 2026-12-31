@@ -22,6 +22,10 @@ import {
 } from "@/game/models";
 import { Inkify } from "@/game/ink";
 import { World } from "@/game/world";
+import { PostFx } from "@/game/postfx";
+import { BoostSparks, Rain, TireSpray } from "@/game/weather";
+import { useGfxLevel, type GfxLevel } from "@/game/gfx";
+import { fxState } from "@/game/fxShared";
 
 /* ------------------------------------------------------------------ */
 /* Player                                                              */
@@ -50,6 +54,35 @@ function PlayerCar() {
   const underglow = useRef<THREE.Mesh>(null);
   const rim = useRef<THREE.PointLight>(null);
   const muzzle = useRef<THREE.Sprite>(null);
+  const headlight = useRef<THREE.SpotLight>(null);
+  const headTarget = useRef<THREE.Object3D>(null);
+
+  /* high-poly 통계: 플레이어 GV80 메시/삼각형 수 계측(검증용) */
+  useEffect(() => {
+    const g = carWrap.current;
+    if (!g) return;
+    let tris = 0;
+    let meshes = 0;
+    g.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || m.userData.__inkHull) return;
+      const geo = m.geometry as THREE.BufferGeometry | undefined;
+      if (!geo) return;
+      const count = geo.index ? geo.index.count : (geo.getAttribute("position")?.count ?? 0);
+      tris += Math.floor(count / 3);
+      meshes++;
+    });
+    fxState.stats.highPolyTriangles = tris;
+    fxState.stats.highPolyMeshes = meshes;
+    fxState.stats.heroVehicle = vehicleId;
+  }, [vehicleId, colorIdx]);
+
+  useEffect(() => {
+    if (headlight.current && headTarget.current) {
+      headlight.current.target = headTarget.current;
+      headlight.current.target.updateMatrixWorld();
+    }
+  });
 
   const flameMat = useMemo(
     () =>
@@ -387,6 +420,18 @@ function PlayerCar() {
           <ringGeometry args={[1.35, 1.85, 32]} />
         </mesh>
         <pointLight ref={rim} position={[0, 1.4, 2.2]} distance={9} decay={2} intensity={0} color="#ffb21a" />
+        {/* 5. Emissive Lighting: GV80 헤드라이트 빔(젖은 노면을 밝힌다) */}
+        <object3D ref={headTarget} position={[0, 0.1, -22]} />
+        <spotLight
+          ref={headlight}
+          position={[0, 0.98, -2.3]}
+          angle={0.46}
+          penumbra={0.7}
+          distance={36}
+          decay={1.7}
+          intensity={110}
+          color="#fff0cf"
+        />
         <group ref={body}>
           <group ref={carWrap}>
             <HeroVehicle
@@ -974,10 +1019,10 @@ function SkidMarks() {
 /* Scene                                                               */
 /* ------------------------------------------------------------------ */
 
-function Scene() {
+function Scene({ level }: { level: GfxLevel }) {
   return (
     <>
-      <color attach="background" args={["#6fbdf7"]} />
+      <color attach="background" args={["#0d1430"]} />
       <World />
       <SkidMarks />
       <PlayerCar />
@@ -986,23 +1031,31 @@ function Scene() {
       ))}
       <ShellProjectiles />
       <SparkParticles />
+      {/* 6. Particle System: 비 · 타이어 물보라 · 부스트/추월 스파크 */}
+      <Rain level={level} />
+      <TireSpray level={level} />
+      <BoostSparks level={level} />
       <Rig />
+      {/* 4·7·8. Planar Reflection RT + Bloom + Motion Blur + Color Grading 파이프라인 */}
+      <PostFx level={level} />
     </>
   );
 }
 
 export function RaceCanvas() {
-  /* mobile: cap pixel ratio lower + skip MSAA to keep the frame budget */
+  const level = useGfxLevel();
+  const isHigh = level === "high";
+  /* mobile/low: cap pixel ratio lower to keep the frame budget */
   const coarse = typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+  const dpr: [number, number] = isHigh ? [1, coarse ? 1.15 : 1.25] : [1, 1];
   return (
     <Canvas
       shadows
-      flat
-      dpr={coarse ? [1, 1.25] : [1, 1.5]}
+      dpr={dpr}
       camera={{ position: [0, 6.5, 12], fov: 54, near: 0.1, far: 900 }}
-      gl={{ antialias: !coarse, alpha: false, powerPreference: "high-performance", stencil: false }}
+      gl={{ antialias: false, alpha: false, powerPreference: "high-performance", stencil: false }}
     >
-      <Scene />
+      <Scene level={level} />
     </Canvas>
   );
 }
