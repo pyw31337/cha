@@ -951,7 +951,7 @@ export function GameApp() {
               <div className="grid grid-cols-3 gap-1.5" data-testid="gfx-quality-options">
                 {(
                   [
-                    { id: "auto", label: "🔄 자동", short: "기기에 맞게" },
+                    { id: "auto", label: "🔄 자동", short: "선명하게" },
                     { id: "high", label: "🌟 높음", short: "전체 효과" },
                     { id: "low", label: "🍃 낮음", short: "가볍게" },
                   ] as const
@@ -977,7 +977,7 @@ export function GameApp() {
                 })}
               </div>
               <p className="mt-1.5 text-[10px] leading-snug font-bold text-[#7b7066]">
-                높음: PBR 재질·평면 반사·Bloom·모션블러·풀 파티클. 낮음: 반사 해상도·파티클·도시 밀도를 줄이고 Bloom·모션블러를 꺼서 갤럭시 Z폴드2·탭 S7에서도 부드럽게 달려요. 자동은 터치 기기에서 낮음을 선택해요.
+                높음: PBR 재질·평면 반사·Bloom·모션블러·풀 파티클(화면 해상도 최대 2.5배). 자동: 폰·태블릿에서는 선명한 해상도(최대 2배)를 그대로 유지하고 Bloom·반사만 가볍게, PC는 높음. 낮음: Bloom·모션블러를 끄고 파티클을 줄이지만 해상도(최대 1.5배)는 유지해서 고해상도 화면에서도 뭉개지지 않아요.
               </p>
               <ToggleRow label="🔇 전체 음소거" testId="toggle-muted" checked={settings.muted} onChange={(v) => patchSettings({ muted: v })} />
               <p className="mt-3 mb-1 text-[10px] font-black tracking-widest text-[#7b7066]">🔊 개별 볼륨 (0~100%)</p>

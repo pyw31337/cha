@@ -1,11 +1,12 @@
 import * as THREE from "three";
+import type { GfxLevel } from "@/game/gfx";
 
 /**
  * 8대 그래픽 효과 파이프라인이 공유하는 라이브 상태/유니폼.
  * - WetRoad(평면 반사) · City(발광 창문) · Weather(파티클) · PostFx(반사 RT + 포스트 프로세싱)가 함께 읽는다.
  */
 export const fxState = {
-  level: "high" as "high" | "low",
+  level: "high" as GfxLevel,
   reflectionEnabled: false,
   reflectionW: 0,
   reflectionH: 0,

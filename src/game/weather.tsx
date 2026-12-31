@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { roadLift, roadOffset, sim } from "@/game/sim";
 import { fxState, themeLive } from "@/game/fxShared";
 import type { GfxLevel } from "@/game/gfx";
+import { gfxProfile } from "@/game/gfx";
 
 /* ------------------------------------------------------------------ */
 /* 6. Particle System — 비(Rain) : LineSegments 링버퍼                 */
@@ -11,7 +12,7 @@ import type { GfxLevel } from "@/game/gfx";
 
 export function Rain({ level }: { level: GfxLevel }) {
   const { camera } = useThree();
-  const count = level === "high" ? 1400 : 460;
+  const count = gfxProfile(level).rain;
   const data = useMemo(() => {
     const drop = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -169,7 +170,7 @@ function makeSprayMaterial() {
 const SPRAY_COLOR = new THREE.Color(0.82, 0.9, 1.0);
 
 export function TireSpray({ level }: { level: GfxLevel }) {
-  const pool = level === "high" ? 460 : 160;
+  const pool = gfxProfile(level).sprayPool;
   const state = useMemo(
     () => ({
       pos: new Float32Array(pool * 3),
@@ -206,7 +207,7 @@ export function TireSpray({ level }: { level: GfxLevel }) {
 
     /* emit */
     if (playing && grounded && speed > 8) {
-      const rate = (26 + speed * 1.25 + boostK * 95 + drift * 65) * (level === "high" ? 1.6 : 0.9);
+      const rate = (26 + speed * 1.25 + boostK * 95 + drift * 65) * gfxProfile(level).sprayRate;
       acc.current += rate * dt;
       let n = Math.floor(acc.current);
       acc.current -= n;
@@ -285,7 +286,7 @@ const SPARK_COLORS = [
  * - AdditiveBlending + HDR 색(>1)이라 고품질 Bloom 에서 자연스럽게 빛난다.
  */
 export function BoostSparks({ level }: { level: GfxLevel }) {
-  const pool = level === "high" ? 300 : 100;
+  const pool = gfxProfile(level).sparksPool;
   const state = useMemo(
     () => ({
       pos: new Float32Array(pool * 3),
@@ -374,7 +375,7 @@ export function BoostSparks({ level }: { level: GfxLevel }) {
 
     /* continuous boost/fever embers from the exhausts */
     if (hot) {
-      const rate = (boostOn ? 150 : 85) * (level === "high" ? 1 : 0.5);
+      const rate = (boostOn ? 150 : 85) * gfxProfile(level).sparkRate;
       acc.current += rate * dt;
       let n = Math.floor(acc.current);
       acc.current -= n;
@@ -398,7 +399,7 @@ export function BoostSparks({ level }: { level: GfxLevel }) {
     if (playing && sim.passes > state.lastPasses) {
       const gained = Math.min(3, sim.passes - state.lastPasses);
       for (let g = 0; g < gained; g++) {
-        const burst = level === "high" ? 22 : 10;
+        const burst = gfxProfile(level).sparkBurst;
         for (let e = 0; e < burst; e++) {
           const a = Math.random() * Math.PI * 2;
           const sp = 2.2 + Math.random() * 4.2;
