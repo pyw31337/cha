@@ -24,7 +24,7 @@ import { Inkify } from "@/game/ink";
 import { World } from "@/game/world";
 import { PostFx } from "@/game/postfx";
 import { BoostSparks, Rain, TireSpray } from "@/game/weather";
-import { useGfxLevel, type GfxLevel } from "@/game/gfx";
+import { gfxDprRange, useGfxLevel, type GfxLevel } from "@/game/gfx";
 import { fxState } from "@/game/fxShared";
 
 /* ------------------------------------------------------------------ */
@@ -1044,16 +1044,15 @@ function Scene({ level }: { level: GfxLevel }) {
 
 export function RaceCanvas() {
   const level = useGfxLevel();
-  const isHigh = level === "high";
-  /* mobile/low: cap pixel ratio lower to keep the frame budget */
-  const coarse = typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches);
-  const dpr: [number, number] = isHigh ? [1, coarse ? 1.15 : 1.25] : [1, 1];
+  /* Z폴드2 같은 고해상도 폴더블·태블릿에서도 3D 화면이 뭉개지지 않게
+     품질별 DPR 상한(높음 2.5 · 자동/중간 2.0 · 낮음 1.5)까지 실제 devicePixelRatio 를 그대로 쓴다. */
+  const dpr = useMemo<[number, number]>(() => gfxDprRange(level), [level]);
   return (
     <Canvas
       shadows
       dpr={dpr}
       camera={{ position: [0, 6.5, 12], fov: 54, near: 0.1, far: 900 }}
-      gl={{ antialias: false, alpha: false, powerPreference: "high-performance", stencil: false }}
+      gl={{ antialias: true, alpha: false, powerPreference: "high-performance", stencil: false }}
     >
       <Scene level={level} />
     </Canvas>

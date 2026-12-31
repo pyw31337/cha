@@ -11,7 +11,7 @@ import { FXAAShader } from "three/examples/jsm/shaders/FXAAShader.js";
 import { roadLift, sim } from "@/game/sim";
 import { materialStats } from "@/game/theme3d";
 import { fxState, groundHide, sharedUniforms, themeLive } from "@/game/fxShared";
-import type { GfxLevel } from "@/game/gfx";
+import { gfxProfile, type GfxLevel } from "@/game/gfx";
 
 /* ------------------------------------------------------------------ */
 /* Custom post shaders                                                 */
@@ -25,6 +25,8 @@ const MotionBlurShader = {
     uStrength: { value: 0 },
     uCenter: { value: new THREE.Vector2(0.5, 0.46) },
     uAspect: { value: 1.777 },
+    uCarCenter: { value: new THREE.Vector2(0.5, 0.27) },
+    uCarRadius: { value: new THREE.Vector2(0.27, 0.32) },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -38,13 +40,21 @@ const MotionBlurShader = {
     uniform float uStrength;
     uniform vec2 uCenter;
     uniform float uAspect;
+    uniform vec2 uCarCenter;
+    uniform vec2 uCarRadius;
     varying vec2 vUv;
     void main() {
       vec2 dir = vUv - uCenter;
       dir.x *= uAspect;
       float dist = length(dir);
       // 가운데(내 차·앞차선)는 또렷하게, 화면 가장자리일수록 크게 번지게
-      float edge = smoothstep(0.24, 0.86, dist);
+      float edge = smoothstep(0.30, 0.86, dist);
+      // 내 차 보호 마스크: 화면 하단 중앙의 차(타원)는 완전히 선명하게 두고(shield=0),
+      // 타원 바깥(배경 건물·도로 가장자리)에서만 속도감 있게 번지게 한다(shield=1).
+      vec2 carP = (vUv - uCarCenter) * vec2(uAspect, 1.0);
+      float carDist = length(carP / uCarRadius);
+      float carShield = smoothstep(0.92, 1.34, carDist);
+      edge *= carShield;
       vec2 radial = dir * vec2(1.0 / uAspect, 1.0);
       vec3 sum = vec3(0.0);
       float wsum = 0.0;
@@ -134,7 +144,31 @@ type FxRefs = {
   fxaa: ShaderPass | null;
   reflectionRT: THREE.WebGLRenderTarget | null;
   virtualCam: THREE.PerspectiveCamera;
+  /** composer 에 마지막으로 반영한 픽셀 비율(= gl.getPixelRatio()) — 변경 감지용 */
+  pixelRatio: number;
+  /** 이번 품질에서 생성한 패스 수(통계용) */
+  passes: number;
 };
+
+/**
+ * EffectComposer 내부 HalfFloat RT 와 각 패스를 "실제 그리기 버퍼 크기(width * pixelRatio × height * pixelRatio)"
+ * 에 정확히 맞춘다. balanced 품질의 Bloom 은 내부 RT 만 절반 해상도(bloomScale)로 돌아 싸게 유지한다.
+ */
+function syncComposerSize(
+  composer: EffectComposer,
+  bloom: UnrealBloomPass | null,
+  fxaa: ShaderPass | null,
+  width: number,
+  height: number,
+  pixelRatio: number,
+  bloomScale: number,
+) {
+  composer.setPixelRatio(pixelRatio); // 내부 RT·패스 크기 = width*pr × height*pr
+  const ew = Math.max(1, width * pixelRatio);
+  const eh = Math.max(1, height * pixelRatio);
+  if (bloom && bloomScale !== 1) bloom.setSize(ew * bloomScale, eh * bloomScale);
+  if (fxaa) fxaa.material.uniforms["resolution"].value.set(1 / ew, 1 / eh);
+}
 
 export function PostFx({ level }: { level: GfxLevel }) {
   const { gl, scene, camera, size } = useThree();
@@ -148,12 +182,15 @@ export function PostFx({ level }: { level: GfxLevel }) {
     fxaa: null,
     reflectionRT: null,
     virtualCam: new THREE.PerspectiveCamera(),
+    pixelRatio: 0,
+    passes: 0,
   });
   const spec = useMemo(() => ({ level }), [level]);
 
   /* ------- build pipeline for the current quality level ------- */
   useEffect(() => {
     const r = refs.current;
+    const prof = gfxProfile(spec.level);
     const isHigh = spec.level === "high";
     fxState.level = spec.level;
     gl.toneMapping = THREE.ACESFilmicToneMapping;
@@ -161,8 +198,7 @@ export function PostFx({ level }: { level: GfxLevel }) {
     gl.info.autoReset = false;
 
     const composer = new EffectComposer(gl);
-    composer.setPixelRatio(gl.getPixelRatio());
-    composer.setSize(size.width, size.height);
+    const pixelRatio = gl.getPixelRatio();
 
     const renderPass = new RenderPass(scene, camera);
     /* 장면(반사 제외) 드로우콜/삼각형 계수는 RenderPass 직후에 캡처 */
@@ -176,7 +212,6 @@ export function PostFx({ level }: { level: GfxLevel }) {
     const output = new OutputPass();
     const grade = new ShaderPass(ColorGradeShader);
     const fxaa = new ShaderPass(FXAAShader);
-    fxaa.material.uniforms["resolution"].value.set(1 / (size.width * gl.getPixelRatio()), 1 / (size.height * gl.getPixelRatio()));
 
     /* 순서: RenderPass → Bloom → MotionBlur → OutputPass(ACES+sRGB) → Grade → FXAA
        (motion 은 bloom 뒤·output 앞에 와야 HDR 선형에서 블러된다)
@@ -184,9 +219,11 @@ export function PostFx({ level }: { level: GfxLevel }) {
     let bloom: UnrealBloomPass | null = null;
     let motion: ShaderPass | null = null;
     const ordered: Pass[] = [renderPass];
-    if (isHigh) {
-      bloom = new UnrealBloomPass(new THREE.Vector2(size.width, size.height), 0.22, 0.3, 1.5);
+    if (prof.bloom) {
+      bloom = new UnrealBloomPass(new THREE.Vector2(size.width * prof.bloomScale, size.height * prof.bloomScale), 0.22, 0.3, 1.5);
       ordered.push(bloom);
+    }
+    if (prof.motionBlur) {
       motion = new ShaderPass(MotionBlurShader);
       ordered.push(motion);
     }
@@ -195,11 +232,12 @@ export function PostFx({ level }: { level: GfxLevel }) {
     ordered.push(fxaa);
     for (const p of ordered) composer.addPass(p);
 
-    /* planar reflection render target */
-    const dpr = gl.getPixelRatio();
-    const rw = isHigh
-      ? THREE.MathUtils.clamp(Math.round(size.width * dpr * 0.42), 256, 960)
-      : THREE.MathUtils.clamp(Math.round(size.width * dpr * 0.3), 128, 384);
+    /* composer 내부 HalfFloat RT·패스 크기를 그리기 버퍼(width*dpr × height*dpr)에 정확히 맞춘다 */
+    syncComposerSize(composer, bloom, fxaa, size.width, size.height, pixelRatio, prof.bloomScale);
+
+    /* planar reflection render target — 반사도 실제 DPR 기준으로 계산하고 품질별로 상한을 둔다 */
+    const dpr = pixelRatio;
+    const rw = THREE.MathUtils.clamp(Math.round(size.width * dpr * prof.reflectionScale), prof.reflectionMin, prof.reflectionMax);
     const rh = Math.max(96, Math.round((rw * size.height) / Math.max(1, size.width)));
     const reflectionRT = new THREE.WebGLRenderTarget(rw, rh, {
       type: THREE.HalfFloatType,
@@ -223,6 +261,8 @@ export function PostFx({ level }: { level: GfxLevel }) {
     r.grade = grade;
     r.fxaa = fxaa;
     r.reflectionRT = reflectionRT;
+    r.pixelRatio = pixelRatio;
+    r.passes = ordered.length;
 
     return () => {
       fxState.reflectionEnabled = false;
@@ -245,6 +285,8 @@ export function PostFx({ level }: { level: GfxLevel }) {
       r.grade = null;
       r.fxaa = null;
       r.reflectionRT = null;
+      r.pixelRatio = 0;
+      r.passes = 0;
       gl.info.autoReset = true;
     };
   }, [gl, scene, camera, size.width, size.height, spec.level]);
@@ -276,6 +318,15 @@ export function PostFx({ level }: { level: GfxLevel }) {
       });
       return {
         quality: fxState.level,
+        display: {
+          pixelRatio: gl.getPixelRatio(),
+          devicePixelRatio: typeof window !== "undefined" ? window.devicePixelRatio : 1,
+          drawingBufferWidth: gl.domElement.width,
+          drawingBufferHeight: gl.domElement.height,
+          composerWidth: r.composer?.renderTarget1.width ?? 0,
+          composerHeight: r.composer?.renderTarget1.height ?? 0,
+          bloomScale: gfxProfile(fxState.level).bloomScale,
+        },
         render: {
           sceneCalls: fxState.stats.sceneCalls,
           sceneTriangles: fxState.stats.sceneTriangles,
@@ -327,7 +378,7 @@ export function PostFx({ level }: { level: GfxLevel }) {
           sprayPool: fxState.stats.sprayPool,
           sparksPool: fxState.stats.sparksPool,
         },
-        motionBlur: fxState.level === "high" ? fxState.motionBlur : 0,
+        motionBlur: r.motion ? fxState.motionBlur : 0,
         colorGrading: {
           enabled: Boolean(r.grade),
           toneMapping: gl.toneMapping === THREE.ACESFilmicToneMapping ? "ACESFilmic" : String(gl.toneMapping),
@@ -345,7 +396,7 @@ export function PostFx({ level }: { level: GfxLevel }) {
           emissiveLighting: fxState.stats.litWindows > 0,
           particles: fxState.stats.rainDrops > 0,
           /* 낮음(low) 모드에서는 Bloom·MotionBlur 패스를 생성하지 않고 끔(효과 자체는 구현되어 있음) */
-          motionBlur: Boolean(r.motion) || fxState.level === "low",
+          motionBlur: Boolean(r.motion) || !gfxProfile(fxState.level).motionBlur,
           colorGrading: Boolean(r.grade),
         },
         speedKmh: sim.speed * 3.6,
@@ -378,7 +429,24 @@ export function PostFx({ level }: { level: GfxLevel }) {
     const dt = Math.min(delta, 0.05);
     sharedUniforms.uTime.value += dt;
     sharedUniforms.uNight.value = themeLive.night;
-    const isHigh = fxState.level === "high";
+    const prof = gfxProfile(fxState.level);
+
+    /* DPR 변경(품질 전환·디스플레이 이동)·리사이가 R3F 쪽에서 먼저 반영된 경우에도
+       composer 의 HalfFloat RT 가 항상 현지 그리기 버퍼(width*dpr × height*dpr)와 일치하도록 동기화한다. */
+    const pr = gl.getPixelRatio();
+    if (Math.abs(pr - r.pixelRatio) > 0.001) {
+      syncComposerSize(composer, r.bloom, r.fxaa, size.width, size.height, pr, prof.bloomScale);
+      const rw = THREE.MathUtils.clamp(
+        Math.round(size.width * pr * prof.reflectionScale),
+        prof.reflectionMin,
+        prof.reflectionMax,
+      );
+      const rh = Math.max(96, Math.round((rw * size.height) / Math.max(1, size.width)));
+      rt.setSize(rw, rh);
+      fxState.reflectionW = rw;
+      fxState.reflectionH = rh;
+      r.pixelRatio = pr;
+    }
 
     /* ---- 7. motion blur amount from speed/boost/fever ---- */
     const playing = sim.status === "play";
@@ -391,8 +459,8 @@ export function PostFx({ level }: { level: GfxLevel }) {
     fxState.motionBlur += (target - fxState.motionBlur) * k;
     if (fxState.motionBlur < 0.0004) fxState.motionBlur = 0;
     if (r.motion) {
-      r.motion.uniforms.uStrength.value = isHigh ? fxState.motionBlur : 0;
-      r.motion.enabled = isHigh && fxState.motionBlur > 0.0002;
+      r.motion.uniforms.uStrength.value = prof.motionBlur ? fxState.motionBlur : 0;
+      r.motion.enabled = prof.motionBlur && fxState.motionBlur > 0.0002;
       r.motion.uniforms.uAspect.value = size.width / Math.max(1, size.height);
     }
     if (r.bloom) {
@@ -461,7 +529,7 @@ export function PostFx({ level }: { level: GfxLevel }) {
     composer.render(dt);
     fxState.stats.frameCalls = gl.info.render.calls;
     fxState.stats.frameTriangles = gl.info.render.triangles;
-    fxState.stats.passes = isHigh ? 6 : 4;
+    fxState.stats.passes = r.passes;
     fxState.stats.reflectionEveryOther = true;
   }, 1);
 
