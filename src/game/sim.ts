@@ -25,13 +25,15 @@ import {
   playStripe,
   playStunt,
   playTankTransform,
-  playThud,
   playTurbo,
+  playTurboLaunch,
+  playCrashKung,
   playVoice,
   playComboGrade,
   playMilestone,
   playComboBreak,
   setBgmIntensity,
+  getSfxLog,
   getVoiceLog,
   getVoiceLogDetailed,
   getComboVoiceLog,
@@ -67,6 +69,9 @@ export const STUNT_NAMES: Record<StuntKind, string> = {
   cork: "CORKSCREW!",
   backflip: "BACKFLIP!",
 };
+
+/** v8: 즉각 피드백(히트 플래시·햅틱) 종류 */
+export type ImpactKind = "none" | "turbo" | "crash" | "smash" | "coin" | "pass";
 
 /** Lateral road center at absolute distance `s` — gentle sweeping S-curves. */
 export function roadOffset(s: number) {
@@ -352,6 +357,11 @@ export class Sim {
   /** Crash pitch nod (1 → 0), a small bonnet dip instead of a barrel roll. */
   nod = 0;
   camPunch = 0;
+  /** v8: 터보 순간 카메라 FOV 를 넓히는 킥(1→0) */
+  dashKick = 0;
+  /** v8: 즉각 피드백(히트 플래시·진동) 이벤트 시퀀스 */
+  impactSeq = 0;
+  impactKind: ImpactKind = "none";
   wasStunned = false;
 
   /* visual skid marks on the asphalt */
@@ -535,6 +545,9 @@ export class Sim {
     this.bufferDir = 0;
     this.bufferT = 0;
     this.camPunch = 0;
+    this.dashKick = 0;
+    this.impactSeq = 0;
+    this.impactKind = "none";
     this.showcaseAz = null;
     this.tank = 0;
     this.tankMax = COMBO_TUNING.tankTime;
@@ -761,6 +774,7 @@ export class Sim {
     this.flash = Math.max(0, this.flash - dt * 2.4);
     this.themeFlip = Math.max(0, this.themeFlip - dt * 0.8);
     this.camPunch = Math.max(0, this.camPunch - dt * 4.5);
+    this.dashKick = Math.max(0, this.dashKick - dt * 3.2);
     this.crashShake = Math.max(0, this.crashShake - dt);
     this.nod += (0 - this.nod) * (1 - Math.exp(-9 * dt));
     this.tankRecoil = Math.max(0, this.tankRecoil - dt * 5.5);
@@ -1140,6 +1154,8 @@ export class Sim {
     this.flash = Math.max(this.flash, 0.35);
     this.squash = 1.08;
     this.camPunch = Math.max(this.camPunch, 0.5);
+    this.dashKick = Math.max(this.dashKick, 1);
+    this.impact("turbo");
     this.floater("터보!", 0, "turbo");
     this.burst(this.x - 0.7, 0.5, 1.9, 5, { color: 1, speed: 7, up: 5, life: 0.35, size: 0.3 });
     this.burst(this.x + 0.7, 0.5, 1.9, 5, { color: 1, speed: 7, up: 5, life: 0.35, size: 0.3 });
@@ -1151,6 +1167,7 @@ export class Sim {
       this.popCallout("터보!", "turbo", 1.05);
     }
     playTurbo();
+    playTurboLaunch();
   }
 
   private startFever(dur = 6) {
@@ -1477,6 +1494,7 @@ export class Sim {
       this.points += coinPts;
       this.floater(`+${coinPts}`, (a.lane / 2) * 0.55, "gold");
       this.burst(ax, a.y + 0.6, a.z, 5, { color: 2, speed: 4, up: 4, life: 0.3, size: 0.24 });
+      this.impact("coin");
       playCoin();
       return;
     }
@@ -1682,8 +1700,9 @@ export class Sim {
     this.burst(ax, 0.9, a.z, 8, { color: 2, speed: 9, up: 8, life: 0.45, size: 0.3 });
     this.confetti(this.x, 0.8, 0.5, 3);
     this.fxPush("crash", heavy ? 0.72 : 0.58, 1, a.lane - this.lane);
+    this.impact("crash");
     playCrash();
-    playThud();
+    playCrashKung(heavy ? 1.25 : 1);
     if (this.fuel <= 0) {
       this.deathByCrash = true;
       this.gameOver();
@@ -1721,6 +1740,7 @@ export class Sim {
     this.burst(a.lane * LANE_W, 0.9, a.z, 5, { color: 8, speed: 8, up: 7, life: 0.45, size: 0.28 });
     this.confetti(a.lane * LANE_W, 1, a.z, 3);
     this.fxPush(tank ? "explode" : "smash", tank ? 0.5 : 0.34, 1, a.lane - this.lane);
+    this.impact("smash");
     playSmash();
     if (source === "boost") this.hitstop = Math.max(this.hitstop, 0.05);
     const label = source === "boost" ? "터보 돌파!" : source === "tank" ? "탱크 돌파!" : "스매시!";
@@ -1890,6 +1910,7 @@ export class Sim {
     const tightness = clampValue(1 - (gap - hit) / (close - hit), 0, 1);
     this.passes += 1;
     const razor = tightness >= 0.68;
+    this.impact("pass");
     const slipBonus = this.slip ? 80 : 0;
     if (slipBonus) {
       this.points += slipBonus;
@@ -1931,6 +1952,7 @@ export class Sim {
     a.scored = true;
     this.passes += 1;
     this.points += 30;
+    this.impact("pass");
   }
 
   private checkpoint() {
@@ -2746,6 +2768,13 @@ export class Sim {
     this.calloutDirty = true;
   }
 
+  /** v8: 이벤트 순간의 즉각 피드백 신호(히트 플래시·진동·카메라 킥). HUD 로 바로 전달된다. */
+  private impact(kind: ImpactKind) {
+    this.impactSeq += 1;
+    this.impactKind = kind;
+    this.calloutDirty = true;
+  }
+
   /* ------------------------- HUD bridge --------------------------- */
 
   private pushHud(force: boolean, dt = 0) {
@@ -2804,6 +2833,8 @@ export class Sim {
       passes: this.passes,
       smash: this.smash,
       result: this.result,
+      impactSeq: this.impactSeq,
+      impactKind: this.impactKind,
       floaters: this.floaters.map((f) => ({ ...f })),
     });
   }
@@ -2908,6 +2939,9 @@ export function installControls() {
     debugCombo: (n: number) => sim.debugCombo(n),
     debugComboAt: (n: number) => sim.debugComboAt(n),
     debugFever: () => sim.debugFever(),
+    debugTurbo: () => sim.requestTurbo(),
+    getSfxLog: () => getSfxLog(),
+    getImpact: () => ({ seq: sim.impactSeq, kind: sim.impactKind }),
     debugCannon: () => sim.debugCannon(),
     debugTankDomino: () => sim.debugTankDomino(),
     debugHoldCombo: (n: number) => sim.debugHoldCombo(n),
@@ -2996,6 +3030,21 @@ declare global {
       debugCombo: (n: number) => void;
       debugComboAt: (n: number) => void;
       debugFever: () => void;
+      debugTurbo: () => void;
+      getSfxLog: () => {
+        turboLaunch: number;
+        turboRequests: number;
+        turboThrottled: number;
+        turboBlocked: number;
+        crashKung: number;
+        crashRequests: number;
+        crashThrottled: number;
+        crashBlocked: number;
+        crashChain: number;
+        sfxEnabled: boolean;
+        ctxState: string;
+      };
+      getImpact: () => { seq: number; kind: string };
       debugCannon: () => void;
       debugTankDomino: () => void;
       debugHoldCombo: (n: number) => void;
