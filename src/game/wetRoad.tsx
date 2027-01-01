@@ -112,13 +112,16 @@ export function WetRoad() {
         .replace(
           "#include <opaque_fragment>",
           `#include <opaque_fragment>
-           {
+           /* 평면 반사는 높음 품질에서만 켜진다(uReflectionStrength > 0).
+              경량 품질에서는 반사 텍스처 샘플 3회와 잔물결 텍스처 2회를 아예 건너뛴다. */
+           if (uReflectionStrength > 0.001) {
              /* ---- Planar Reflection (wet asphalt mirror) ---- */
-             vec2 reflUv = vReflCoord.xy / max(vReflCoord.w, 1e-4);
              float puddle = texture2D(uWetMap, vWPos.xz * 0.018).r;
+             vec2 reflUv = vReflCoord.xy / max(vReflCoord.w, 1e-4);
+             vec2 ripple = vec2(0.0);
              vec4 rp1 = texture2D(uWetMap, vWPos.xz * 0.07 + vec2(uTime * 0.011, uTime * 0.019));
              vec4 rp2 = texture2D(uWetMap, vWPos.xz * 0.16 + vec2(-uTime * 0.016, uTime * 0.012));
-             vec2 ripple = (vec2(rp1.g, rp2.g) - 0.5) * mix(0.055, 0.014, puddle);
+             ripple = (vec2(rp1.g, rp2.g) - 0.5) * mix(0.055, 0.014, puddle);
              reflUv += ripple;
              reflUv = clamp(reflUv, vec2(0.002), vec2(0.998));
              vec3 reflA = texture2D(tReflection, reflUv).rgb;
@@ -135,7 +138,7 @@ export function WetRoad() {
            }`,
         );
     };
-    mat.customProgramCacheKey = () => "wet-road-pbr-refl-v1";
+    mat.customProgramCacheKey = () => "wet-road-pbr-refl-v2";
     return mat;
   }, []);
 

@@ -829,6 +829,147 @@ function sfxOn() {
   return Boolean(ctx && sfxBus && getSettings().sfx && !getSettings().muted && !pageHidden);
 }
 
+/* ------------------------------------------------------------------ */
+/* v8 (2027-01-01): 터보 발사음 + 차량 충돌 "쿵!" 전용 SFX                 */
+/* ------------------------------------------------------------------ */
+
+export const TURBO_SFX_COOLDOWN = 0.12;
+export const CRASH_SFX_COOLDOWN = 0.16;
+
+const sfxLog = {
+  turboLaunch: 0,
+  turboRequests: 0,
+  turboThrottled: 0,
+  turboBlocked: 0,
+  turboLastAt: -10,
+  crashKung: 0,
+  crashRequests: 0,
+  crashThrottled: 0,
+  crashBlocked: 0,
+  crashLastAt: -10,
+  crashChain: 0,
+};
+
+/** 검증용 SFX 호출 로그(재생 횟수·쿨다운으로 막힌 횟수·음소거로 막힌 횟수). */
+export function getSfxLog() {
+  return {
+    ...sfxLog,
+    turboCooldown: TURBO_SFX_COOLDOWN,
+    crashCooldown: CRASH_SFX_COOLDOWN,
+    sfxEnabled: Boolean(ctx && sfxBus && getSettings().sfx && !getSettings().muted && !pageHidden),
+    ctxState: ctx?.state ?? "none",
+  };
+}
+
+/** 터보(부스터) 발사음 — 저음 펀치 + 상승 밴드패스 스윕(우쉬) + 제트 휘파람 + 짜릿한 스파클. */
+export function playTurboLaunch() {
+  sfxLog.turboRequests += 1;
+  if (!sfxOn() || !ctx || !sfxBus) {
+    sfxLog.turboBlocked += 1;
+    return;
+  }
+  const now = ctx.currentTime;
+  if (now - sfxLog.turboLastAt < TURBO_SFX_COOLDOWN) {
+    sfxLog.turboThrottled += 1;
+    return;
+  }
+  sfxLog.turboLastAt = now;
+  sfxLog.turboLaunch += 1;
+  const bus = sfxBus;
+
+  /* 저음 펀치: 서브 드롭 150→42Hz + 사각파 바디 */
+  const sub = ctx.createOscillator();
+  sub.type = "sine";
+  sub.frequency.setValueAtTime(150, now);
+  sub.frequency.exponentialRampToValueAtTime(42, now + 0.3);
+  const subAmp = ctx.createGain();
+  subAmp.gain.setValueAtTime(0.34, now);
+  subAmp.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+  sub.connect(subAmp);
+  subAmp.connect(bus);
+  sub.start(now);
+  sub.stop(now + 0.4);
+  tone(bus, 78, 0.24, "square", 0.12, now, -36);
+
+  /* 엔진 회전: 톱니파 90→330Hz + 로우패스로 열리는 배기음 */
+  const rev = ctx.createOscillator();
+  rev.type = "sawtooth";
+  rev.frequency.setValueAtTime(90, now);
+  rev.frequency.exponentialRampToValueAtTime(330, now + 0.42);
+  const lp = ctx.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.Q.value = 1.4;
+  lp.frequency.setValueAtTime(420, now);
+  lp.frequency.exponentialRampToValueAtTime(3600, now + 0.34);
+  const revAmp = ctx.createGain();
+  revAmp.gain.setValueAtTime(0.0001, now);
+  revAmp.gain.exponentialRampToValueAtTime(0.12, now + 0.04);
+  revAmp.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+  rev.connect(lp);
+  lp.connect(revAmp);
+  revAmp.connect(bus);
+  rev.start(now);
+  rev.stop(now + 0.54);
+
+  /* 우쉬: 500→7800Hz 밴드패스 스윕 + 뒤따르는 제트 휘파람(2600→700Hz) */
+  noiseSweep(bus, now, 0.44, 500, 7800, 0.17, 1.5);
+  noiseSweep(bus, now + 0.05, 0.36, 2900, 780, 0.075, 4.2);
+  noise(bus, 0.1, 0.09, now + 0.015, 3200, "highpass", 0.6);
+
+  /* 짜릿한 스파클: 짧게 치고 올라가는 트라이앵글 아르페지오 */
+  [1175, 1568, 2093, 2637].forEach((f, i) => tone(bus, f, 0.1, "triangle", 0.034 - i * 0.004, now + 0.06 + i * 0.045));
+  tone(bus, 3136, 0.14, "square", 0.016, now + 0.24);
+}
+
+/** 차량 충돌 "쿵!" — 서브베이스 임팩트 + 짧은 노이즈 버스트 + 금속 울림. 연속 충돌은 쿨다운으로 묶는다. */
+export function playCrashKung(weight = 1) {
+  sfxLog.crashRequests += 1;
+  if (!sfxOn() || !ctx || !sfxBus) {
+    sfxLog.crashBlocked += 1;
+    return;
+  }
+  const now = ctx.currentTime;
+  if (now - sfxLog.crashLastAt < CRASH_SFX_COOLDOWN) {
+    sfxLog.crashThrottled += 1;
+    sfxLog.crashChain += 1;
+    return;
+  }
+  sfxLog.crashLastAt = now;
+  sfxLog.crashKung += 1;
+  const bus = sfxBus;
+  const w = Math.max(0.6, Math.min(1.4, weight));
+
+  /* 서브베이스 임팩트: 128→30Hz 드롭 */
+  const sub = ctx.createOscillator();
+  sub.type = "sine";
+  sub.frequency.setValueAtTime(128, now);
+  sub.frequency.exponentialRampToValueAtTime(30, now + 0.42);
+  const subAmp = ctx.createGain();
+  subAmp.gain.setValueAtTime(0.52 * w, now);
+  subAmp.gain.exponentialRampToValueAtTime(0.0001, now + 0.58);
+  sub.connect(subAmp);
+  subAmp.connect(bus);
+  sub.start(now);
+  sub.stop(now + 0.62);
+
+  /* 묵직한 바디: 사각파 84→34Hz + 트라이앵글 */
+  tone(bus, 84, 0.34, "square", 0.17 * w, now, -48);
+  tone(bus, 54, 0.46, "triangle", 0.14 * w, now, -20);
+
+  /* 짧은 노이즈 버스트: 로우패스 몸통 + 중역 크런치 */
+  noise(bus, 0.32, 0.27 * w, now, 190, "lowpass", 0.7);
+  noise(bus, 0.15, 0.13 * w, now + 0.008, 950, "bandpass", 0.9);
+  noise(bus, 0.2, 0.07 * w, now + 0.03, 2600, "highpass", 0.6);
+
+  /* 금속 울림(쇠 부딪힘): 짧게 감쇠하는 불협화음 톤 */
+  tone(bus, 392, 0.14, "triangle", 0.055 * w, now + 0.012, -120);
+  tone(bus, 611, 0.12, "triangle", 0.04 * w, now + 0.02, -190);
+  tone(bus, 1049, 0.16, "triangle", 0.026 * w, now + 0.026, -260);
+
+  /* 잔해 파편이 흩어지는 짧은 꼬리 */
+  noise(bus, 0.5, 0.055 * w, now + 0.06, 2100, "bandpass", 1.3);
+}
+
 function tone(bus: GainNode, freq: number, dur: number, type: OscillatorType, gain: number, when: number, slide = 0) {
   if (!ctx) return;
   const osc = ctx.createOscillator();
@@ -1457,6 +1598,7 @@ export function getAudioDebug() {
     bgmGain: bgmBus?.gain.value ?? null,
     voiceGain: voiceBus?.gain.value ?? null,
     previewCount,
+    sfxLog: getSfxLog(),
     pageHidden,
     suspendByHidden,
     lifecycleBound,

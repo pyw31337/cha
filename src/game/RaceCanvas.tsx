@@ -24,7 +24,7 @@ import { Inkify } from "@/game/ink";
 import { World } from "@/game/world";
 import { PostFx } from "@/game/postfx";
 import { BoostSparks, Rain, TireSpray } from "@/game/weather";
-import { gfxDprRange, useGfxLevel, type GfxLevel } from "@/game/gfx";
+import { gfxDprRange, gfxProfile, useGfxLevel, type GfxLevel } from "@/game/gfx";
 import { fxState } from "@/game/fxShared";
 
 /* ------------------------------------------------------------------ */
@@ -919,6 +919,7 @@ function Rig() {
     back -= crash * 2.6; // crash: push in for the impact
     height -= crash * 0.8;
     back -= punch.current * 0.65; // combo zoom punch
+    back -= sim.dashKick * 0.9; // 터보 순간 카메라가 뒤로 빠지며 넓어지는 킥
     if (sim.tank > 0) {
       height += 0.95;
       back += 0.9;
@@ -948,6 +949,11 @@ function Rig() {
       const tilt = swell * (sim.stunt === "barrel" ? 0.3 : sim.stunt === "cork" ? 0.22 : sim.stunt === "flat" ? 0.1 : 0.13);
       camera.rotateZ(tilt);
     }
+    /* 충돌 순간 짧은 롤 흔들림 — “쿵!” 하는 무게감을 카메라로도 전달 */
+    if (crash > 0) {
+      camera.rotateZ(Math.sin(t * 58) * 0.045 * crash);
+      camera.rotateX(Math.sin(t * 43 + 1.1) * 0.02 * crash);
+    }
 
     if (camera instanceof THREE.PerspectiveCamera) {
       const target =
@@ -955,6 +961,7 @@ function Rig() {
         zoom.current * 5 +
         feverS.current * 2.5 -
         crash * 5.5 +
+        sim.dashKick * 8 +
         (sim.slip ? 1.5 : 0) -
         punch.current * 1.5 +
         (sim.stunt ? Math.sin(Math.min(1, sim.stuntT) * Math.PI) * 8 : 0);
@@ -1044,12 +1051,31 @@ function Scene({ level }: { level: GfxLevel }) {
 
 export function RaceCanvas() {
   const level = useGfxLevel();
-  /* Z폴드2 같은 고해상도 폴더블·태블릿에서도 3D 화면이 뭉개지지 않게
-     품질별 DPR 상한(높음 2.5 · 자동/중간 2.0 · 낮음 1.5)까지 실제 devicePixelRatio 를 그대로 쓴다. */
-  const dpr = useMemo<[number, number]>(() => gfxDprRange(level), [level]);
+  const prof = gfxProfile(level);
+  /* CSS 뷰포트 크기 — 픽셀 예산(pixelBudget) 안에 들어오도록 DPR 상한을 계산한다.
+     탭 S7 FE 1280×800@2(4.1M px)처럼 고해상도 태블릿에서 드로잉 버퍼가 폭주하지 않게. */
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== "undefined" ? window.innerWidth || 1280 : 1280,
+    h: typeof window !== "undefined" ? window.innerHeight || 720 : 720,
+  }));
+  useEffect(() => {
+    const onResize = () => {
+      const w = window.innerWidth || 1280;
+      const h = window.innerHeight || 720;
+      setViewport((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    onResize();
+    window.addEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
+    };
+  }, []);
+  const dpr = useMemo<[number, number]>(() => gfxDprRange(level, viewport.w, viewport.h), [level, viewport.w, viewport.h]);
   return (
     <Canvas
-      shadows
+      shadows={prof.shadows}
       dpr={dpr}
       camera={{ position: [0, 6.5, 12], fov: 54, near: 0.1, far: 900 }}
       gl={{ antialias: true, alpha: false, powerPreference: "high-performance", stencil: false }}

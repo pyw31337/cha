@@ -368,16 +368,12 @@ export function LeaderboardModal({ state, onClose }: { state: LeaderboardState; 
   );
 }
 
-/** Big game-over leaderboard panel: my score + rank + Top 10. */
-export function ResultLeaderboard({
-  state,
-  score,
-  bestNew,
-}: {
-  state: LeaderboardState;
-  score: number;
-  bestNew: boolean;
-}) {
+/**
+ * 결과 화면 상단의 컴팩트 점수·순위 요약 카드 (2027-01-01).
+ * 긴 리더보드 목록과 닉네임 편집기는 결과 화면에서 빠지고 `🏆 랭킹 보기` 모달로 옮겼다.
+ * — 결과 카드 + 버튼이 PC·태블릿·모바일 어느 화면에서나 스크롤 없이 한 화면에 보인다.
+ */
+export function ResultSummary({ state, score, bestNew }: { state: LeaderboardState; score: number; bestNew: boolean }) {
   const entries = state.board.entries;
   const rank = state.myRun?.rank || (state.myRun ? rankOf(entries, state.myRun.entry) : 0);
   const save = state.runSave;
@@ -387,47 +383,42 @@ export function ResultLeaderboard({
       : save.status === "saved"
         ? "☁️ 온라인 저장 완료"
         : save.status === "local"
-          ? "📴 온라인 저장 실패 · 이 기기에만 저장"
+          ? "📴 오프라인 저장 · 이 기기에만"
           : state.board.remoteOk
             ? "온라인"
             : "오프라인 저장됨";
   return (
-    <div className="mt-2" data-testid="result-leaderboard">
-      <div className="flex items-end justify-between gap-2 rounded-2xl border-[3px] border-[#111] bg-gradient-to-r from-[#fff3c4] to-[#ffe14a] px-3 py-2 shadow-[3px_3px_0_#111]">
+    <div data-testid="result-leaderboard" className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-2 rounded-2xl border-[3px] border-[#111] bg-gradient-to-r from-[#fff3c4] to-[#ffe14a] px-3 py-1.5 shadow-[3px_3px_0_#111]">
         <div className="min-w-0">
-          <p className="text-[10px] leading-none font-black text-[#6b6259]">내 점수</p>
+          <p className="text-[9px] leading-none font-black text-[#6b6259] sm:text-[10px]">내 점수</p>
           <p
             data-testid="result-score"
-            className="font-display text-[clamp(38px,11vw,58px)] leading-none text-[#1a120c]"
+            className="font-display text-[clamp(32px,9.5vw,52px)] leading-none text-[#1a120c]"
             style={{ textShadow: "2px 2px 0 #fff6a8" }}
           >
             {score.toLocaleString()}
           </p>
         </div>
         <div className="shrink-0 text-right">
-          <p className="text-[10px] leading-none font-black text-[#6b6259]">순위</p>
-          <p data-testid="result-rank" className="font-display text-[clamp(30px,9vw,46px)] leading-none text-[#e10600]">
+          <p className="text-[9px] leading-none font-black text-[#6b6259] sm:text-[10px]">순위</p>
+          <p data-testid="result-rank" className="font-display text-[clamp(26px,8vw,42px)] leading-none text-[#e10600]">
             {rank > 0 ? `${rank}위` : "…"}
           </p>
           {bestNew ? (
-            <span className="bounce-badge ink-chip mt-1 inline-block rounded-full bg-[#ff3b3b] px-2 py-0.5 font-display text-[11px] text-white">
+            <span className="bounce-badge ink-chip mt-0.5 inline-block rounded-full bg-[#ff3b3b] px-2 py-0.5 font-display text-[10px] leading-none text-white">
               🏆 신기록!
             </span>
           ) : null}
         </div>
       </div>
-      <div className="mt-2 flex items-center justify-between text-[10px] font-black text-[#6b6259]">
-        <span>{state.board.remoteOk ? "🌐 전 기기 공유 TOP 10" : "📱 이 기기 기록 TOP 10"}</span>
+      <div className="flex items-center justify-between px-1 text-[10px] leading-none font-black text-[#6b6259]">
+        <span>{state.board.remoteOk ? "🌐 전 기기 공유 랭킹" : "📱 이 기기 기록"}</span>
         <span data-testid="run-save-status" title={save.error ?? undefined}>
           {saveLabel}
         </span>
       </div>
-      <div className="mt-1">
-        <LeaderboardRows entries={entries} highlight={state.myRun?.entry ?? null} limit={10} dense />
-      </div>
-      <div className="mt-2.5 rounded-2xl border-2 border-[#111]/15 bg-[#f1e6d2] p-2">
-        <NicknameEditor nick={state.nick} onChange={state.changeNick} onSave={state.saveNick} />
-      </div>
     </div>
   );
 }
+

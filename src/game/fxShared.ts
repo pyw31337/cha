@@ -7,6 +7,8 @@ import type { GfxLevel } from "@/game/gfx";
  */
 export const fxState = {
   level: "high" as GfxLevel,
+  /** EffectComposer 포스트 체인 사용 여부(경량 직접 렌더면 false) */
+  composer: false,
   reflectionEnabled: false,
   reflectionW: 0,
   reflectionH: 0,

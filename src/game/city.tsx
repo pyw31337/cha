@@ -256,7 +256,7 @@ function makeBuildingMaterial() {
 /* City components                                                     */
 /* ------------------------------------------------------------------ */
 
-export function City() {
+export function City({ lampLights = 3 }: { lampLights?: number } = {}) {
   /* ---- geometries ---- */
   const geos = useMemo(() => {
     const building = new THREE.BoxGeometry(1, 1, 1);
@@ -584,8 +584,8 @@ export function City() {
           writeMatrix(aArrL, idxL, ax, y0 + 6.34, z, yaw, 1, vis, 1);
           const hx = px - side * 1.86;
           writeMatrix(hArr, idxL, hx, y0 + 6.2, z, yaw, 1, vis, 1);
-          // 가장 가까운 앞쪽 가로등 3개에 실제 포인트 라이트 풀
-          if (z < 8 && z > -60 && lightSlot < 3) {
+          // 가장 가까운 앞쪽 가로등에 실제 포인트 라이트 풀 (품질별 개수: 높음 3 · balanced 1 · low 0)
+          if (lampLights > 0 && z < 8 && z > -60 && lightSlot < lampLights) {
             const light = lightRefs.current[lightSlot];
             if (light) {
               light.position.set(hx, y0 + 5.6, z);
@@ -596,7 +596,7 @@ export function City() {
         }
       }
       // 남은 라이트 끄기
-      for (let i = lightSlot; i < 3; i++) {
+      for (let i = lightSlot; i < lightRefs.current.length; i++) {
         const light = lightRefs.current[i];
         if (light) light.intensity = 0;
       }
@@ -800,8 +800,8 @@ export function City() {
         />
       ))}
       <instancedMesh ref={billboardRef} args={[geos.signPlane, mats.billboardMat, BILLBOARD_CAP]} frustumCulled={false} />
-      {/* 가로등 포인트라이트 풀 (가장 가까운 앞쪽 3개) */}
-      {[0, 1, 2].map((i) => (
+      {/* 가로등 포인트라이트 풀 (가장 가까운 앞쪽, 품질별 0~3개) */}
+      {Array.from({ length: Math.max(0, lampLights) }, (_, i) => (
         <pointLight
           key={i}
           ref={(l) => {

@@ -2,13 +2,13 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNod
 import { InkOverlay } from "@/game/InkOverlay";
 import { ComboImpact, DashCluster, SideRails, StageFrame } from "@/game/StageFx";
 import { DIFFICULTIES, DIFFICULTY_ORDER, normalizeStage, stageForCombo, stagePalette } from "@/game/difficulty";
-import { getAudioDebug, playPreview, unlockAudio } from "@/game/audio";
+import { getAudioDebug, getSfxLog, playCrashKung, playPreview, playTurboLaunch, unlockAudio } from "@/game/audio";
 import { pub } from "@/game/publicUrl";
 import { CANNON_COOLDOWN, installControls, sim } from "@/game/sim";
 import { getSettings, hydrateSettings, updateSettings, type Settings } from "@/game/settings";
 import { useHud } from "@/game/store";
 import { hydrateGarage, useGarage } from "@/game/vehicles";
-import { LeaderboardModal, ResultLeaderboard, useLeaderboardState } from "@/game/Leaderboard";
+import { LeaderboardModal, ResultSummary, useLeaderboardState } from "@/game/Leaderboard";
 
 /** Inline style that kills the mobile browser's long-press image preview / callout menu. */
 const touchShield = {
@@ -67,9 +67,17 @@ export function GameApp() {
     playPreview();
   };
 
-  /* verification probe for the audio mixer (used by automated checks) */
+  /* verification probe for the audio mixer (used by automated checks).
+     CC0 에셋 로더 프로브(__chaAssets)는 realAssets.ts 가 자기 모듈 안에서 등록한다 —
+     메인 번들에 three.js/RGBELoader 가 끌려 들어가지 않도록 GameApp 에서 import 하지 않는다. */
   useEffect(() => {
-    (window as unknown as { __audioTest?: unknown }).__audioTest = { getAudioDebug, playPreview };
+    (window as unknown as { __audioTest?: unknown }).__audioTest = {
+      getAudioDebug,
+      playPreview,
+      getSfxLog,
+      playTurboLaunch,
+      playCrashKung,
+    };
   }, []);
 
   /* hard block for context menu / image drag / long-press callout anywhere in the game */
@@ -100,6 +108,23 @@ export function GameApp() {
       maxCombo: hud.result.comboBest,
     });
   }, [hud.phase, hud.result, lb]);
+
+  /* v8: 즉각 피드백 — 이벤트 순간 진동(지원 기기: 갤럭시 폰·태블릿 Chrome 등) */
+  const lastImpact = useRef(0);
+  useEffect(() => {
+    if (hud.impactSeq === 0 || hud.impactSeq === lastImpact.current) return;
+    lastImpact.current = hud.impactSeq;
+    const nav = typeof navigator !== "undefined" ? (navigator as Navigator & { vibrate?: (p: number | number[]) => boolean }) : null;
+    if (!nav || typeof nav.vibrate !== "function") return;
+    try {
+      if (hud.impactKind === "crash") nav.vibrate([45, 30, 70]);
+      else if (hud.impactKind === "turbo") nav.vibrate([16, 24, 28]);
+      else if (hud.impactKind === "smash") nav.vibrate(22);
+      else if (hud.impactKind === "pass") nav.vibrate(10);
+    } catch {
+      /* vibration not allowed — ignore */
+    }
+  }, [hud.impactSeq, hud.impactKind]);
 
   useEffect(() => {
     setCoarsePointer(Boolean(window.matchMedia?.("(pointer: coarse)").matches));
@@ -244,6 +269,16 @@ export function GameApp() {
       ) : null}
       {hud.callout && hud.calloutKind === "combo" && hud.combo >= 5 ? (
         <div key={`flash-${hud.calloutId}`} className="fx-flash-hot pointer-events-none absolute inset-0 z-[6]" />
+      ) : null}
+
+      {/* v8: 즉각 히트 플래시 — 터보(금빛)·충돌(쿵!)·스매시·코인·추월. GPU 비용 거의 없는 CSS 오버레이 */}
+      {hud.phase === "play" && hud.impactSeq > 0 ? (
+        <div
+          key={`impact-${hud.impactSeq}`}
+          data-testid="impact-flash"
+          data-kind={hud.impactKind}
+          className={`impact-flash impact-flash-${hud.impactKind} pointer-events-none absolute inset-0 z-[6]`}
+        />
       ) : null}
 
       {/* ============================= IN-GAME HUD ============================= */}
@@ -833,57 +868,73 @@ export function GameApp() {
       ) : null}
 
       {/* ============================= RESULT SCREEN ============================= */}
+      {/* v8(2027-01-01): 결과 요약 + 다시 달리기 / 타이틀로 / 랭킹 보기 버튼이 스크롤 없이 한 화면에.
+         긴 리더보드 목록과 닉네임 편집기는 `🏆 랭킹 보기` 모달로 분리했다. */}
       {hud.phase === "over" && result ? (
         <div data-testid="result-screen" className="absolute inset-0 z-30 flex items-center justify-center bg-[#0b1430]/75 p-2 sm:p-4">
           <div className="result-pop ink-modal relative flex max-h-[96dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-[#fff8ea] text-[#1a1c1f]">
-            <div className="relative flex shrink-0 items-center justify-between border-b-[3px] border-[#111] bg-gradient-to-r from-[#ffe14a] to-[#ff9a1a] px-4 py-2">
-              <p className="font-display text-[clamp(26px,7.5vw,38px)] leading-none text-[#e10600]" style={{ textShadow: "2px 2px 0 #fff6a8" }}>
+            <div className="relative flex shrink-0 items-center justify-between border-b-[3px] border-[#111] bg-gradient-to-r from-[#ffe14a] to-[#ff9a1a] px-4 py-1.5">
+              <p className="font-display text-[clamp(22px,6.5vw,34px)] leading-none text-[#e10600]" style={{ textShadow: "2px 2px 0 #fff6a8" }}>
                 주행 끝!
               </p>
               <span className="ink-chip rounded-full bg-[#fff8ea] px-2.5 py-0.5 text-[10px] font-black text-[#1a120c] sm:text-xs">
                 {result.km >= 10 ? Math.round(result.km) : result.km.toFixed(2)} km
               </span>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
-              <ResultLeaderboard state={lb} score={result.score} bestNew={result.bestNew} />
-              <div className="mt-2.5 grid grid-cols-2 gap-1.5 text-[11px] font-bold sm:grid-cols-4 sm:text-xs">
-                <Stat label="주행 거리" value={`${result.km >= 10 ? Math.round(result.km) : result.km.toFixed(2)} km`} />
+            <div className="min-h-0 flex-1 overflow-y-auto p-2.5 sm:p-3" data-testid="result-body">
+              <ResultSummary state={lb} score={result.score} bestNew={result.bestNew} />
+              <div className="mt-2 grid grid-cols-4 gap-1.5 text-[10px] font-bold sm:text-xs" data-testid="result-stats">
+                <Stat label="주행 거리" value={`${result.km >= 10 ? Math.round(result.km) : result.km.toFixed(2)}km`} />
                 <Stat label="최고 기록" value={result.best.toLocaleString()} />
                 <Stat label="추월" value={`${result.passes}대`} />
                 <Stat label="스매시" value={`${result.smash}대`} />
-                <Stat label="이번 코인" value={`🪙 +${result.gold}`} />
-                <Stat label="보유 코인" value={`🪙 ${result.wallet}`} />
+                <Stat label="이번 코인" value={`🪙+${result.gold}`} />
+                <Stat label="보유 코인" value={`🪙${result.wallet}`} />
                 <Stat label="최고 콤보" value={`×${result.comboBest}`} />
                 <Stat label="체크포인트" value={`${result.checkpoints}개`} />
               </div>
+            </div>
+            {/* 버튼 바는 스크롤 영역 밖(shrink-0) — 작은 화면에서도 항상 바로 보인다 */}
+            <div className="shrink-0 border-t-2 border-[#111]/15 bg-[#fff8ea] px-2.5 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] sm:px-3" data-testid="result-actions">
               <button
                 type="button"
                 data-testid="retry-button"
                 onClick={play}
-                className="arcade-btn mt-3 w-full rounded-full bg-gradient-to-b from-[#ffe14a] to-[#ff9a1a] py-3 font-display text-2xl text-[#1a120c]"
+                className="arcade-btn w-full rounded-full bg-gradient-to-b from-[#ffe14a] to-[#ff9a1a] py-2.5 font-display text-[clamp(22px,6.5vw,30px)] leading-none text-[#1a120c]"
               >
                 다시 달리기! 🔁
               </button>
-              <div className="mt-2 flex items-center justify-between">
+              <div className="mt-1.5 flex items-center gap-1.5">
                 <button
                   type="button"
-                  className="rounded-full px-2 py-1 text-sm font-bold text-[#5a5148] underline"
+                  data-testid="result-title-button"
+                  className="ark-btn flex-1 rounded-full bg-white py-2 font-display text-[17px] leading-none text-[#1a120c] sm:text-lg"
                   onClick={() => {
                     unlockAudio();
                     setBoardOpen(false);
                     sim.toMenu();
                   }}
                 >
-                  타이틀로
+                  🏠 타이틀로
                 </button>
-                <div className="flex gap-1.5">
-                  <IconButton label={settings.muted ? "음소거 해제" : "음소거"} onClick={() => patchSettings({ muted: !settings.muted })}>
-                    <UiArt file={settings.muted ? "btn-mute.png" : "btn-sound.png"} alt="소리" className="h-full w-full object-contain" fallback={settings.muted ? "🔇" : "🔊"} />
-                  </IconButton>
-                  <IconButton label="설정" onClick={() => setSettingsOn(true)}>
-                    <UiArt file="btn-settings.png" alt="설정" className="h-full w-full object-contain" fallback="⚙" />
-                  </IconButton>
-                </div>
+                <button
+                  type="button"
+                  data-testid="result-leaderboard-open"
+                  className="ark-btn flex-1 rounded-full bg-[#14181d] py-2 font-display text-[17px] leading-none text-[#ffe14a] sm:text-lg"
+                  onClick={() => {
+                    unlockAudio();
+                    setBoardOpen(true);
+                    void lb.refresh();
+                  }}
+                >
+                  🏆 랭킹 보기
+                </button>
+                <IconButton label={settings.muted ? "음소거 해제" : "음소거"} onClick={() => patchSettings({ muted: !settings.muted })}>
+                  <UiArt file={settings.muted ? "btn-mute.png" : "btn-sound.png"} alt="소리" className="h-full w-full object-contain" fallback={settings.muted ? "🔇" : "🔊"} />
+                </IconButton>
+                <IconButton label="설정" onClick={() => { unlockAudio(); setSettingsOn(true); }}>
+                  <UiArt file="btn-settings.png" alt="설정" className="h-full w-full object-contain" fallback="⚙" />
+                </IconButton>
               </div>
             </div>
           </div>
@@ -977,7 +1028,7 @@ export function GameApp() {
                 })}
               </div>
               <p className="mt-1.5 text-[10px] leading-snug font-bold text-[#7b7066]">
-                높음: PBR 재질·평면 반사·Bloom·모션블러·풀 파티클(화면 해상도 최대 2.5배). 자동: 폰·태블릿에서는 선명한 해상도(최대 2배)를 그대로 유지하고 Bloom·반사만 가볍게, PC는 높음. 낮음: Bloom·모션블러를 끄고 파티클을 줄이지만 해상도(최대 1.5배)는 유지해서 고해상도 화면에서도 뭉개지지 않아요.
+                높음: PBR 재질·평면 반사·Bloom·모션블러·컬러 그레이딩·그림자·풀 파티클(화면 해상도 최대 2.5배). 자동: 폰·태블릿에서는 평면 반사·Bloom·모션블러·그림자를 끄고 컴포저 없이 가볍게 직접 렌더하며(픽셀 예산 안에서 선명한 해상도 유지, 프레임이 낮으면 한 단계 더 자동 강등), PC는 높음. 낮음: 같은 경량 경로에 해상도·파티클을 더 줄여 오래된 기기에서도 빠릿하게.
               </p>
               <ToggleRow label="🔇 전체 음소거" testId="toggle-muted" checked={settings.muted} onChange={(v) => patchSettings({ muted: v })} />
               <p className="mt-3 mb-1 text-[10px] font-black tracking-widest text-[#7b7066]">🔊 개별 볼륨 (0~100%)</p>
@@ -1064,13 +1115,13 @@ export function GameApp() {
 
 const strokeStyle = { WebkitTextStroke: "5px #14181d", paintOrder: "stroke fill" } as const;
 
-/** UI art asset slot: renders the generated PNG from /ui/, falls back if missing. */
+/** UI art asset slot: renders the compressed WebP from /ui/ (2027-01-01 압축), falls back if missing. */
 function UiArt({ file, alt, className, fallback }: { file: string; alt: string; className?: string; fallback?: ReactNode }) {
   const [failed, setFailed] = useState(false);
   if (failed) return <>{fallback ?? null}</>;
   return (
     <img
-      src={pub(`/ui/${file}`)}
+      src={pub(`/ui/${file.replace(/\.png$/i, ".webp")}`)}
       alt={alt}
       draggable={false}
       style={imgShield}

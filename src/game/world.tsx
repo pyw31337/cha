@@ -10,6 +10,7 @@ import { preloadRealAssets, useRealAssets } from "@/game/realAssets";
 import { City, CityGround } from "@/game/city";
 import { WetRoad } from "@/game/wetRoad";
 import { fxState, sharedUniforms, themeLive } from "@/game/fxShared";
+import { gfxProfile, useGfxLevel } from "@/game/gfx";
 
 /* ------------------------------------------------------------------ */
 /* Theme blending state (mutable, updated per frame)                   */
@@ -339,7 +340,7 @@ function Atmosphere({ blend }: { blend: Blend }) {
   return null;
 }
 
-function Lights({ blend }: { blend: Blend }) {
+function Lights({ blend, shadows }: { blend: Blend; shadows: boolean }) {
   const hemi = useRef<THREE.HemisphereLight>(null);
   const dir = useRef<THREE.DirectionalLight>(null);
   const amb = useRef<THREE.AmbientLight>(null);
@@ -365,7 +366,7 @@ function Lights({ blend }: { blend: Blend }) {
       <ambientLight ref={amb} intensity={0.3} color="#c8d4ff" />
       <directionalLight
         ref={dir}
-        castShadow
+        castShadow={shadows}
         position={[-26, 46, 22]}
         intensity={1.7}
         shadow-mapSize-width={512}
@@ -660,6 +661,8 @@ export function World() {
   const { scene, gl } = useThree();
   const blend = useMemo(() => createBlend(), []);
   const real = useRealAssets();
+  const level = useGfxLevel();
+  const prof = gfxProfile(level);
 
   /* 실사 CC0 에셋(HDRI·PBR 텍스처) 비동기 프리로드 — 로컬 번들 */
   useEffect(() => {
@@ -736,7 +739,7 @@ export function World() {
   return (
     <>
       <Atmosphere blend={blend} />
-      <Lights blend={blend} />
+      <Lights blend={blend} shadows={prof.shadows} />
       <SkyDome blend={blend} />
       <Clouds blend={blend} />
       <CityGround />
@@ -744,7 +747,7 @@ export function World() {
       <ZeroZoneRails />
       <Curbs />
       <GuardRails />
-      <City />
+      <City lampLights={level === "high" ? 3 : level === "balanced" ? 1 : 0} />
       <CheckpointArch />
     </>
   );

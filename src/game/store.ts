@@ -61,6 +61,9 @@ type HudState = {
   checkpoints: number;
   passes: number;
   smash: number;
+  /** v8: 즉각 피드백(히트 플래시·진동) 이벤트 */
+  impactSeq: number;
+  impactKind: string;
   result: RunResult | null;
   floaters: Floater[];
   set: (patch: Partial<Omit<HudState, "set">>) => void;
@@ -115,6 +118,8 @@ export const useHud = create<HudState>((set) => ({
   checkpoints: 0,
   passes: 0,
   smash: 0,
+  impactSeq: 0,
+  impactKind: "none",
   result: null,
   floaters: [],
   set: (patch) => set(patch),
