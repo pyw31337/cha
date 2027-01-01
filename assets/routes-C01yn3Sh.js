@@ -1,0 +1,1 @@
+import{t as e}from"./index-CMFB4mvq.js";var t=e;export{t as component};
